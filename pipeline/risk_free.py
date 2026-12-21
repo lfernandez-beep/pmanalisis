@@ -4,16 +4,41 @@ Tasa libre de riesgo desde FRED (Federal Reserve Economic Data).
 Usa el endpoint público de descarga CSV de FRED, que no requiere API key
 (a diferencia del endpoint JSON completo de la API de FRED). Suficiente para
 una serie simple como T-Bill 3 meses.
+
+IMPORTANTE: FRED empezó a devolver HTTP 403 Forbidden a requests sin un
+User-Agent de navegador real -- pandas.read_csv() por default usa el User-Agent
+genérico de urllib ("Python-urllib/3.x"), que FRED bloquea. Por eso acá NO se
+usa pd.read_csv(url) directo: se hace la request con `requests` pasando un
+User-Agent de navegador, y se arma el DataFrame desde el texto de la respuesta.
+Esto se detectó en una corrida real de GitHub Actions (urllib.error.HTTPError:
+HTTP Error 403: Forbidden), no es una precaución teórica.
 """
+import io
 import logging
 
 import pandas as pd
+import requests
 
 from config import FRED_SERIE_RISK_FREE
 
 logger = logging.getLogger(__name__)
 
 FRED_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={serie}"
+
+# User-Agent de navegador real -- sin esto FRED devuelve 403 Forbidden
+HEADERS_NAVEGADOR = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    )
+}
+
+
+def _descargar_csv_fred(url: str) -> pd.DataFrame:
+    """Descarga un CSV de FRED con headers de navegador real (evita el 403)."""
+    resp = requests.get(url, headers=HEADERS_NAVEGADOR, timeout=30)
+    resp.raise_for_status()
+    return pd.read_csv(io.StringIO(resp.text))
 
 
 def obtener_risk_free_rate(serie: str = FRED_SERIE_RISK_FREE) -> tuple[float, str]:
@@ -25,10 +50,10 @@ def obtener_risk_free_rate(serie: str = FRED_SERIE_RISK_FREE) -> tuple[float, st
     Si la descarga falla, lanza la excepción hacia arriba explícitamente:
     la risk-free rate es un input crítico para TODAS las métricas
     (Sharpe, Sortino, Treynor, Jensen), no tiene sentido "degradar con gracia"
-    acá con un valor inventado — mejor que la corrida falle visible.
+    acá con un valor inventado -- mejor que la corrida falle visible.
     """
     url = FRED_CSV_URL.format(serie=serie)
-    df = pd.read_csv(url)
+    df = _descargar_csv_fred(url)
 
     # FRED ha cambiado el nombre de la columna de fecha entre versiones de su
     # plataforma (se vio 'DATE' y también 'observation_date'). En vez de
@@ -60,6 +85,16 @@ def obtener_risk_free_rate(serie: str = FRED_SERIE_RISK_FREE) -> tuple[float, st
 
     logger.info(f"Risk-free rate ({serie}): {tasa_decimal:.4%} al {fecha}")
     return tasa_decimal, fecha
+
+
+def obtener_tasa_fred(serie: str) -> tuple[float, str]:
+    """
+    Alias genérico: misma lógica de obtener_risk_free_rate pero pensado para
+    pedir cualquier serie de FRED, no solo la risk-free. Se usa para traer
+    el Treasury a 10 años (DGS10) como dato INFORMATIVO -- distinto del
+    risk-free rate (DGS3MO) que se usa en las fórmulas de Sharpe/Sortino/etc.
+    """
+    return obtener_risk_free_rate(serie=serie)
 
 
 if __name__ == "__main__":
