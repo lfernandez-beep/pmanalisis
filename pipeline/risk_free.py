@@ -5,16 +5,23 @@ Usa el endpoint público de descarga CSV de FRED, que no requiere API key
 (a diferencia del endpoint JSON completo de la API de FRED). Suficiente para
 una serie simple como T-Bill 3 meses.
 
-IMPORTANTE: FRED empezó a devolver HTTP 403 Forbidden a requests sin un
-User-Agent de navegador real -- pandas.read_csv() por default usa el User-Agent
-genérico de urllib ("Python-urllib/3.x"), que FRED bloquea. Por eso acá NO se
-usa pd.read_csv(url) directo: se hace la request con `requests` pasando un
-User-Agent de navegador, y se arma el DataFrame desde el texto de la respuesta.
-Esto se detectó en una corrida real de GitHub Actions (urllib.error.HTTPError:
-HTTP Error 403: Forbidden), no es una precaución teórica.
+IMPORTANTE -- dos problemas reales encontrados en corridas de GitHub Actions,
+no precauciones teóricas:
+
+1. FRED empezó a devolver HTTP 403 Forbidden a requests sin un User-Agent de
+   navegador real -- pandas.read_csv() por default usa el User-Agent genérico
+   de urllib ("Python-urllib/3.x"), que FRED bloquea. Por eso acá NO se usa
+   pd.read_csv(url) directo: se hace la request con `requests` pasando un
+   User-Agent de navegador.
+
+2. FRED también puede tardar en responder y cortar la conexión por timeout
+   (visto: "Read timed out. (read timeout=30)"), de forma intermitente --
+   no es un bloqueo, es lentitud puntual del servidor. Por eso hay reintento
+   con backoff exponencial, igual que el resto del pipeline (backfill.py).
 """
 import io
 import logging
+import time
 
 import pandas as pd
 import requests
@@ -33,12 +40,42 @@ HEADERS_NAVEGADOR = {
     )
 }
 
+MAX_REINTENTOS = 4
+BACKOFF_BASE_SEGUNDOS = 5
+TIMEOUT_SEGUNDOS = 60  # subido de 30 a 60: FRED fue visto tardando más de 30s
+
 
 def _descargar_csv_fred(url: str) -> pd.DataFrame:
-    """Descarga un CSV de FRED con headers de navegador real (evita el 403)."""
-    resp = requests.get(url, headers=HEADERS_NAVEGADOR, timeout=30)
-    resp.raise_for_status()
-    return pd.read_csv(io.StringIO(resp.text))
+    """
+    Descarga un CSV de FRED con headers de navegador real (evita el 403) y
+    reintento con backoff exponencial (evita que un timeout puntual tire
+    abajo toda la corrida del pipeline).
+    """
+    ultimo_error = None
+    for intento in range(MAX_REINTENTOS):
+        try:
+            resp = requests.get(url, headers=HEADERS_NAVEGADOR, timeout=TIMEOUT_SEGUNDOS)
+            resp.raise_for_status()
+            return pd.read_csv(io.StringIO(resp.text))
+        except (requests.exceptions.RequestException,) as e:
+            ultimo_error = e
+            if intento < MAX_REINTENTOS - 1:
+                espera = BACKOFF_BASE_SEGUNDOS * (2 ** intento)
+                logger.warning(
+                    f"Intento {intento + 1}/{MAX_REINTENTOS} falló al pedir FRED "
+                    f"({url}): {e}. Reintentando en {espera}s"
+                )
+                time.sleep(espera)
+            else:
+                logger.warning(
+                    f"Intento {intento + 1}/{MAX_REINTENTOS} falló al pedir FRED "
+                    f"({url}): {e}. Sin más reintentos."
+                )
+
+    raise RuntimeError(
+        f"No se pudo descargar {url} tras {MAX_REINTENTOS} intentos. "
+        f"Último error: {ultimo_error}"
+    )
 
 
 def obtener_risk_free_rate(serie: str = FRED_SERIE_RISK_FREE) -> tuple[float, str]:
