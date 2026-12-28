@@ -263,53 +263,61 @@
     return { alpha: beta[0] * DAYS, betas: beta.slice(1), r2 };
   }
 
-  /* Completar cartera (retornos semanales). En cada paso prueba todos los candidatos mezclados con la
-     cartera óptima actual, suma el que más la mejora y vuelve a optimizar.
-     o = {base, fixed:{ticker:peso}, cand, ret:{t:[r]}, bench, k, rf, erp, wHist, cap, mode, uncapped:[t]} */
+  /* Completar cartera (retornos semanales). Un activo solo entra si, mezclado con la cartera que ya hay,
+     SUBE el retorno esperado Y BAJA la volatilidad, y además lo cumplió con datos reales en cada mitad
+     del período. La plata sale en proporción de las posiciones libres; las fijas no se tocan.
+     o = {base, w0, fixed:[t], cand, ret:{t:[r]}, bench, k, rf, erp, wHist, cap, uncapped:[t]} */
   function completar(o) {
-    const W = 52, { ret, bench, rf } = o, set = o.base.slice(), added = [], mb = mean(bench), vb = sum(bench.map(x => (x - mb) ** 2));
+    const W = 52, { ret, bench, rf } = o, set = o.base.slice(), w = o.w0.slice(), added = [], mb = mean(bench), vb = sum(bench.map(x => (x - mb) ** 2));
     const moments = {};
     const mom = t => moments[t] || (moments[t] = (() => {
       const r = ret[t], m = mean(r); let c = 0, v = 0;
       for (let i = 0; i < r.length; i++) { c += (r[i] - m) * (bench[i] - mb); v += (r[i] - m) ** 2; }
-      return { m, sd: Math.sqrt(v / (r.length - 1) * W), mu: (1 - o.wHist) * (rf + (c / vb) * o.erp) + o.wHist * m * W, sq: v };
+      return { m, mu: (1 - o.wHist) * (rf + (c / vb) * o.erp) + o.wHist * m * W, sq: v };
     })());
-    const optimize = () => {
-      const n = set.length, fixed = {}; set.forEach((t, i) => { if (t in o.fixed) fixed[i] = o.fixed[t]; });
-      const bd = bounds(n, o.cap, fixed, set.map((t, i) => (o.uncapped.includes(t) ? i : -1)).filter(i => i >= 0));
-      const S = set.map(a => set.map(b => { const x = ret[a], y = ret[b]; let s = 0; for (let i = 0; i < x.length; i++) s += (x[i] - mom(a).m) * (y[i] - mom(b).m); return s / (x.length - 1) * W; }));
-      const cov = S.map((r, i) => r.map((x, j) => (i === j ? x : 0.85 * x)));
-      const mu = set.map(t => mom(t).mu);
-      return o.mode === "minvol" ? solveMV(cov, mu.map(() => 0), 1, bd) : maxSharpe(frontier(cov, mu, bd, 30), rf).w;
-    };
-    let w = optimize();
+    const T = bench.length, half = T >> 1;
+    const stat = (r, a, b) => { let s = 0, q = 0; for (let i = a; i < b; i++) { s += r[i]; q += r[i] * r[i]; } const n = b - a, m = s / n; return { m: m * W, sd: Math.sqrt(Math.max(0, (q - n * m * m) / (n - 1)) * W) }; };
+    const corr = (x, y) => { const a = mom(x), b = mom(y); let c = 0; for (let i = 0; i < T; i++) c += (ret[x][i] - a.m) * (ret[y][i] - b.m); return c / Math.sqrt(a.sq * b.sq); };
+    const mix = new Array(T);
     while (added.length < o.k) {
+      const free = set.map((t, j) => (o.fixed.includes(t) ? 0 : w[j])), F = sum(free);
+      if (F < 0.01) break;
       const p = ret[set[0]].map((_, i) => sum(set.map((t, j) => w[j] * ret[t][i])));
-      const mp = mean(p), sp = Math.sqrt(sum(p.map(x => (x - mp) ** 2)) / (p.length - 1) * W), mup = sum(set.map((t, j) => w[j] * mom(t).mu));
-      const score = (mu, sd) => (o.mode === "minvol" ? -sd : (mu - rf) / sd);
-      const now = score(mup, sp), list = [];
+      const q = p.map((_, i) => sum(set.map((t, j) => free[j] * ret[t][i])) / F);
+      const mup = sum(set.map((t, j) => w[j] * mom(t).mu)), muq = sum(set.map((t, j) => free[j] * mom(t).mu)) / F;
+      const all = stat(p, 0, T), h1 = stat(p, 0, half), h2 = stat(p, half, T), list = [];
       for (const t of o.cand) {
         if (set.includes(t)) continue;
-        const c = mom(t), r = ret[t]; let cv = 0; for (let i = 0; i < r.length; i++) cv += (p[i] - mp) * (r[i] - c.m);
-        cv = cv / (r.length - 1) * W;
-        const top = o.uncapped.includes(t) ? 0.6 : o.cap;
-        let best = now;
+        const r = ret[t], muc = mom(t).mu, top = Math.min(F, o.uncapped.includes(t) ? 0.6 : o.cap);
+        let best = null;
         for (let k = 1; k <= 8; k++) {
-          const a = top * k / 8, sd = Math.sqrt((1 - a) ** 2 * sp * sp + a * a * c.sd * c.sd + 2 * a * (1 - a) * cv);
-          best = Math.max(best, score((1 - a) * mup + a * c.mu, sd));
+          const a = top * k / 8, mu = mup + a * (muc - muq);
+          if (mu < mup + 0.001) continue;
+          for (let i = 0; i < T; i++) mix[i] = p[i] + a * (r[i] - q[i]);
+          const s = stat(mix, 0, T);
+          if (s.sd > all.sd - 0.002 || s.m < all.m) continue;
+          const a1 = stat(mix, 0, half), a2 = stat(mix, half, T);
+          if (a1.m < h1.m || a1.sd > h1.sd || a2.m < h2.m || a2.sd > h2.sd) continue;
+          const gain = (mu - rf) / s.sd - (mup - rf) / all.sd;
+          if (!best || gain > best.gain) best = { t, a, gain };
         }
-        if (best - now > (o.mode === "minvol" ? 0.001 : 0.005)) list.push({ t, gain: best - now });
+        if (best) list.push(best);
       }
       list.sort((a, b) => b.gain - a.gain);
-      // descarta casi-duplicados (correlación > 0,9 con algo que ya está)
-      const pick = list.find(x => set.every(s => {
-        const a = ret[x.t], b = ret[s], ma = mom(x.t), mc = mom(s); let c = 0; for (let i = 0; i < a.length; i++) c += (a[i] - ma.m) * (b[i] - mc.m);
-        return c / Math.sqrt(ma.sq * mc.sq) <= 0.9;
-      }));
+      const pick = list.find(x => set.every(s => corr(x.t, s) <= 0.9)); // sin casi-duplicados
       if (!pick) break;
-      set.push(pick.t); added.push(pick.t); w = optimize();
+      set.forEach((t, j) => { w[j] -= pick.a * free[j] / F; });
+      set.push(pick.t); w.push(pick.a); added.push(pick.t);
     }
-    return { set, w, added: added.filter(t => w[set.indexOf(t)] >= 0.01) };
+    return { set, w, added };
+  }
+
+  /* De la frontera, la de mejor Sharpe que no rinde menos que r0 ni se mueve más que v0. Si no hay, w0. */
+  function mejorar(cov, mu, bd, w0, rf) {
+    const r0 = dot(w0, mu), v0 = portVol(w0, cov);
+    const ok = frontier(cov, mu, bd, 90).filter(p => p.ret >= r0 - 1e-6 && p.vol <= v0 + 1e-6);
+    const w = ok.length ? maxSharpe(ok, rf).w : w0;
+    return (dot(w, mu) - rf) / portVol(w, cov) >= (r0 - rf) / v0 ? w : w0;
   }
 
   /* "YPF 26000", "AMZN 25%", "MU", "AVGO 2000 fijo" */
@@ -336,6 +344,6 @@
   }
 
   const api = { DAYS, sum, mean, std, dot, quantile, alignReturns, covariance, correlation, portVol, riskContrib, metrics, expectedReturns,
-    project, bounds, solveMV, frontier, maxSharpe, targetVol, riskParity, hrp, inverse, blackLitterman, backtest, drawdownSeries, monteCarlo, regress, completar, parsePortfolio };
+    project, bounds, solveMV, frontier, maxSharpe, targetVol, riskParity, hrp, inverse, blackLitterman, backtest, drawdownSeries, monteCarlo, regress, completar, mejorar, parsePortfolio };
   if (typeof module !== "undefined") module.exports = api; else g.PM = api;
 })(this);
