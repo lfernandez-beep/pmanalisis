@@ -96,6 +96,24 @@ def jensen_alpha(retorno_anualizado: float, rf_anual: float, beta: float, retorn
     return retorno_anualizado - retorno_esperado_capm
 
 
+def tasa_con_respaldo(serie_fred, ticker_yahoo, valor_previo, fecha_previa):
+    """
+    Yahoo primero (FRED suele no responder desde GitHub Actions); si falla, FRED;
+    si fallan los dos, el último valor guardado, con su fecha a la vista.
+    """
+    try:
+        import yfinance as yf
+        h = yf.Ticker(ticker_yahoo).history(period="10d")["Close"].dropna()
+        return float(h.iloc[-1]) / 100.0, str(h.index[-1].date())
+    except Exception as e:
+        logger.warning(f"Yahoo falló para {ticker_yahoo}: {e}")
+    try:
+        return obtener_risk_free_rate(serie=serie_fred)
+    except Exception as e:
+        logger.warning(f"FRED falló para {serie_fred}: {e}")
+    return valor_previo, fecha_previa
+
+
 def calcular_metricas_activo(
     ticker: str,
     precios: pd.Series,
@@ -158,7 +176,11 @@ def main():
             f"como benchmark para beta/R²/Treynor/Jensen. Verificar que esté en el universo."
         )
 
-    rf_anual, rf_fecha = obtener_risk_free_rate()
+    previo = json.loads(METRICS_JSON.read_text()) if METRICS_JSON.exists() else {}
+    rf_anual, rf_fecha = tasa_con_respaldo("DGS3MO", "^IRX", previo.get("risk_free_rate"), previo.get("risk_free_fecha"))
+    if rf_anual is None:
+        raise RuntimeError("Sin tasa libre de riesgo: ni FRED, ni Yahoo, ni un valor previo")
+    y10, y10_fecha = tasa_con_respaldo("DGS10", "^TNX", previo.get("tasa_10y"), previo.get("tasa_10y_fecha"))
     rf_diario = rf_anual / DIAS_TRADING_ANIO
 
     retornos = calcular_retornos_diarios(precios)
@@ -186,6 +208,8 @@ def main():
         "benchmark": BENCHMARK_TICKER,
         "risk_free_rate": round(rf_anual, 6),
         "risk_free_fecha": rf_fecha,
+        "tasa_10y": None if y10 is None else round(y10, 6),
+        "tasa_10y_fecha": y10_fecha,
         "universo_total": len(resultados),
         "activos": resultados,
     }

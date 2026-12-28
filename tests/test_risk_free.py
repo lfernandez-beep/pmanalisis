@@ -27,7 +27,7 @@ def test_obtener_risk_free_rate_parsea_bien_y_toma_ultimo_valor():
         "2026-08-29,.\n"          # fin de semana simulado
     )
 
-    with patch("pandas.read_csv", return_value=pd.read_csv(StringIO(csv_sintetico))):
+    with patch("risk_free._descargar_csv_fred", return_value=pd.read_csv(StringIO(csv_sintetico))):
         tasa, fecha = obtener_risk_free_rate(serie="DGS3MO")
 
     assert abs(tasa - 0.0419) < 1e-9, f"Debe tomar 4.19% -> 0.0419, se obtuvo {tasa}"
@@ -46,7 +46,7 @@ def test_obtener_risk_free_rate_funciona_con_nombre_de_columna_viejo_DATE():
         "2026-08-25,4.22\n"
         "2026-08-28,4.19\n"
     )
-    with patch("pandas.read_csv", return_value=pd.read_csv(StringIO(csv_con_nombre_viejo))):
+    with patch("risk_free._descargar_csv_fred", return_value=pd.read_csv(StringIO(csv_con_nombre_viejo))):
         tasa, fecha = obtener_risk_free_rate(serie="DGS3MO")
 
     assert abs(tasa - 0.0419) < 1e-9
@@ -58,7 +58,7 @@ def test_obtener_risk_free_rate_serie_vacia_lanza_error():
     """Si todos los valores son '.', debe fallar explícitamente (no inventar 0.0)."""
     csv_vacio = "DATE,DGS3MO\n2026-08-25,.\n2026-08-26,.\n"
 
-    with patch("pandas.read_csv", return_value=pd.read_csv(StringIO(csv_vacio))):
+    with patch("risk_free._descargar_csv_fred", return_value=pd.read_csv(StringIO(csv_vacio))):
         try:
             obtener_risk_free_rate(serie="DGS3MO")
             assert False, "Debía lanzar ValueError"

@@ -1,0 +1,21 @@
+// node tests/test_core.js
+const assert = require("assert");
+const PM = require("../dashboard/core.js");
+const near = (a, b, tol, m) => assert(Math.abs(a - b) <= tol, `${m}: ${a} vs ${b}`);
+let s = 1; const rnd = () => (s = (s * 48271) % 2147483647) / 2147483647;
+const cols = [0.008, 0.012, 0.02, 0.005].map(v => Array.from({ length: 1000 }, () => (rnd() - 0.5) * v * 3.46 + 0.0003));
+const cov = PM.covariance(cols), mu = [0.07, 0.1, 0.14, 0.05];
+const bd = PM.bounds(4, 0.5), mv = PM.solveMV(cov, [0, 0, 0, 0], 1, bd);
+near(PM.sum(mv), 1, 1e-8, "suma"); assert(mv.every(w => w >= -1e-9 && w <= 0.5 + 1e-9), "límites");
+const rc = PM.riskContrib(PM.riskParity(cov), cov); rc.forEach(x => near(x, 0.25, 1e-6, "ERC"));
+near(PM.sum(PM.hrp(cov)), 1, 1e-9, "HRP suma");
+const fx = PM.solveMV(cov, mu, 4, PM.bounds(4, 0.5, { 2: 0.3 })); near(fx[2], 0.3, 1e-9, "fijo"); near(PM.sum(fx), 1, 1e-8, "suma con fijo");
+assert.throws(() => PM.bounds(2, 1, { 0: 0.7, 1: 0.7 }));
+const tv = PM.targetVol(cov, mu, bd, 0.01, 0.04); near(PM.sum(tv.w) + tv.cash, 1, 1e-8, "caja"); assert(tv.cash > 0);
+const bt = PM.backtest([[0.1, -0.1], [0.1, 0]], ["2025-01-02", "2025-01-03"], [0.5, 0.5], "n"); near(bt.eq[1], 0.5 * 1.21 + 0.45, 1e-12, "sin rebalanceo");
+const P = PM.parsePortfolio("AMZN 250000 fijo\nypf US$26.000\nMU 2k\nAVGO 12,5%\nVGSH\n???");
+assert.deepStrictEqual(P.positions.map(p => [p.t, p.amt, p.fixed]), [["AMZN", 250000, true], ["YPF", 26000, false], ["MU", 2000, false], ["AVGO", 12.5, false], ["VGSH", null, false]]);
+assert.strictEqual(P.bad.length, 1);
+const BL = PM.blackLitterman(cov, mu, [{ i: 0, q: 0.2, conf: 0.5 }]); assert(BL[0] > mu[0] && BL[0] < 0.2, "BL entre prior y vista");
+console.log("core.js OK");
+if (process.argv[2]) require("fs").writeFileSync(process.argv[2], JSON.stringify({ cols, cov, mu, mv, ms: PM.maxSharpe(PM.frontier(cov, mu, bd), 0.04).w, BL }));

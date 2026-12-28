@@ -40,9 +40,9 @@ HEADERS_NAVEGADOR = {
     )
 }
 
-MAX_REINTENTOS = 4
+MAX_REINTENTOS = 2
 BACKOFF_BASE_SEGUNDOS = 5
-TIMEOUT_SEGUNDOS = 60  # subido de 30 a 60: FRED fue visto tardando más de 30s
+TIMEOUT_SEGUNDOS = 20  # es el respaldo: si no contesta rápido, no vale la pena esperar
 
 
 def _descargar_csv_fred(url: str) -> pd.DataFrame:
