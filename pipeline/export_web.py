@@ -32,6 +32,16 @@ def exportar(precios: pd.DataFrame, volumen: pd.DataFrame, meta: dict, tipos: di
     return len(activos)
 
 
+def exportar_semanal(precios: pd.DataFrame, destino, anios: int = 5):
+    """Retornos semanales (en puntos básicos) de todo el universo: alcanza para buscar qué sumar."""
+    semana = precios.loc[precios.index > precios.index.max() - pd.DateOffset(years=anios, weeks=1)]
+    semana = semana.ffill(limit=5).resample("W-FRI").last()
+    r = semana.pct_change(fill_method=None).iloc[1:]
+    datos = {t: [None if pd.isna(x) else int(round(x * 1e4)) for x in r[t]] for t in r.columns}
+    (destino / "semanal.json").write_text(json.dumps(
+        {"fechas": [d.strftime("%Y-%m-%d") for d in r.index], "r": datos}, separators=(",", ":")))
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     precios = pd.read_parquet(PRICES_PARQUET)
@@ -44,6 +54,7 @@ def main():
     campos = {"ret": "retorno_anualizado", "vol": "volatilidad_anualizada", "sharpe": "sharpe", "beta": "beta"}
     extra = {a["ticker"]: {k: a.get(v) for k, v in campos.items()} for a in m.get("activos", [])}
     n = exportar(precios, volumen, meta, tipos, WEB_DATA_DIR, extra)
+    exportar_semanal(precios, WEB_DATA_DIR)
     logger.info(f"Exportados {n} tickers a {WEB_DATA_DIR}")
 
 

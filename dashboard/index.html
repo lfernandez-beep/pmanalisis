@@ -50,6 +50,15 @@
       </details>
     </div>
 
+    <div class="panel completar">
+      <div><h2>Completar cartera</h2><p class="nota">Busca en toda la base los activos que faltan para mejorarla.</p></div>
+      <label>Sumar hasta<select id="c-n"><option>3</option><option selected>5</option><option>8</option><option>10</option></select></label>
+      <label>Buscar entre<select id="c-tipo"><option value="">ETF y acciones</option><option value="etf">Solo ETF y bonos</option><option value="equity">Solo acciones</option></select></label>
+      <label>Liquidez mínima diaria<select id="c-adv"><option value="5">US$ 5 M</option><option value="20" selected>US$ 20 M</option><option value="100">US$ 100 M</option></select></label>
+      <button id="completar" class="primario">Buscar activos faltantes</button>
+      <div id="sugerencias"></div>
+    </div>
+
     <div class="panel ajustes">
       <label class="ancho">Qué optimizar<select id="estrategia"></select></label>
       <label>Historia<select id="anios"><option value="3">3 años</option><option value="5" selected>5 años</option><option value="12">Toda</option></select></label>
@@ -61,7 +70,7 @@
         </div>
         <label>Vistas (Black-Litterman): ticker, retorno anual %, confianza %<textarea id="vistas" rows="3" placeholder="MU 18 40"></textarea></label>
       </details>
-      <button id="aplicar" class="primario" disabled>Guardar propuesta como cartera</button>
+      <button id="aplicar" disabled>Guardar propuesta como cartera</button>
       <p class="nota">El tope no se aplica a Treasuries cortos. «Fija» mantiene esa posición y optimiza el resto.</p>
     </div>
 

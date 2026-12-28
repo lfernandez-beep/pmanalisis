@@ -19,3 +19,12 @@ assert.strictEqual(P.bad.length, 1);
 const BL = PM.blackLitterman(cov, mu, [{ i: 0, q: 0.2, conf: 0.5 }]); assert(BL[0] > mu[0] && BL[0] < 0.2, "BL entre prior y vista");
 console.log("core.js OK");
 if (process.argv[2]) require("fs").writeFileSync(process.argv[2], JSON.stringify({ cols, cov, mu, mv, ms: PM.maxSharpe(PM.frontier(cov, mu, bd), 0.04).w, BL }));
+
+{ // completar: elige el activo que diversifica y descarta el duplicado
+  let s = 5; const r = () => (s = (s * 48271) % 2147483647) / 2147483647 - 0.5;
+  const a = Array.from({ length: 260 }, () => r() * 0.06 + 0.001), bueno = a.map(() => r() * 0.03 + 0.002);
+  const ret = { AAA: a, CLON: a.map(x => x + 0.0005), BUENO: bueno, MALO: a.map(() => r() * 0.09 - 0.004) };
+  const out = PM.completar({ base: ["AAA"], fixed: {}, cand: ["CLON", "BUENO", "MALO"], ret, bench: a, k: 3, rf: 0.04, erp: 0.05, wHist: 0.25, cap: 0.6, mode: "sharpe", uncapped: [] });
+  assert.deepStrictEqual(out.added, ["BUENO"]); near(PM.sum(out.w), 1, 1e-8, "completar suma");
+  console.log("completar OK");
+}
