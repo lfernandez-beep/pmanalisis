@@ -20,11 +20,16 @@ const BL = PM.blackLitterman(cov, mu, [{ i: 0, q: 0.2, conf: 0.5 }]); assert(BL[
 console.log("core.js OK");
 if (process.argv[2]) require("fs").writeFileSync(process.argv[2], JSON.stringify({ cols, cov, mu, mv, ms: PM.maxSharpe(PM.frontier(cov, mu, bd), 0.04).w, BL }));
 
-{ // completar: elige el activo que diversifica y descarta el duplicado
+{ // completar: solo entra lo que sube el retorno Y baja la volatilidad
   let s = 5; const r = () => (s = (s * 48271) % 2147483647) / 2147483647 - 0.5;
-  const a = Array.from({ length: 260 }, () => r() * 0.06 + 0.001), bueno = a.map(() => r() * 0.03 + 0.002);
-  const ret = { AAA: a, CLON: a.map(x => x + 0.0005), BUENO: bueno, MALO: a.map(() => r() * 0.09 - 0.004) };
-  const out = PM.completar({ base: ["AAA"], fixed: {}, cand: ["CLON", "BUENO", "MALO"], ret, bench: a, k: 3, rf: 0.04, erp: 0.05, wHist: 0.25, cap: 0.6, mode: "sharpe", uncapped: [] });
+  const norm = (mu, sd) => { const x = Array.from({ length: 260 }, r), m = PM.mean(x), d = PM.std(x); return x.map(v => mu + (v - m) / d * sd); };
+  const a = norm(0.002, 0.025);
+  const ret = { AAA: a, CLON: a.map(x => x + 0.0005), BUENO: norm(0.004, 0.02), SOLOCALMA: norm(0.0001, 0.005), SOLOGANA: norm(0.008, 0.12) };
+  const base = { base: ["AAA"], w0: [1], fixed: [], cand: ["CLON", "BUENO", "SOLOCALMA", "SOLOGANA"], ret, bench: a, k: 4, rf: 0.04, erp: 0.05, wHist: 1, cap: 0.3, uncapped: [] };
+  const out = PM.completar(base);
   assert.deepStrictEqual(out.added, ["BUENO"]); near(PM.sum(out.w), 1, 1e-8, "completar suma");
+  assert.deepStrictEqual(PM.completar({ ...base, fixed: ["AAA"] }).added, []);
+  const antes = PM.metrics(a.map(x => x), 0), desp = PM.metrics(a.map((x, i) => out.w[0] * x + out.w[1] * ret.BUENO[i]), 0);
+  assert(desp.vol < antes.vol && desp.cagr > antes.cagr, "gana más y se mueve menos");
   console.log("completar OK");
 }
