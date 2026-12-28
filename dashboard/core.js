@@ -263,6 +263,55 @@
     return { alpha: beta[0] * DAYS, betas: beta.slice(1), r2 };
   }
 
+  /* Completar cartera (retornos semanales). En cada paso prueba todos los candidatos mezclados con la
+     cartera óptima actual, suma el que más la mejora y vuelve a optimizar.
+     o = {base, fixed:{ticker:peso}, cand, ret:{t:[r]}, bench, k, rf, erp, wHist, cap, mode, uncapped:[t]} */
+  function completar(o) {
+    const W = 52, { ret, bench, rf } = o, set = o.base.slice(), added = [], mb = mean(bench), vb = sum(bench.map(x => (x - mb) ** 2));
+    const moments = {};
+    const mom = t => moments[t] || (moments[t] = (() => {
+      const r = ret[t], m = mean(r); let c = 0, v = 0;
+      for (let i = 0; i < r.length; i++) { c += (r[i] - m) * (bench[i] - mb); v += (r[i] - m) ** 2; }
+      return { m, sd: Math.sqrt(v / (r.length - 1) * W), mu: (1 - o.wHist) * (rf + (c / vb) * o.erp) + o.wHist * m * W, sq: v };
+    })());
+    const optimize = () => {
+      const n = set.length, fixed = {}; set.forEach((t, i) => { if (t in o.fixed) fixed[i] = o.fixed[t]; });
+      const bd = bounds(n, o.cap, fixed, set.map((t, i) => (o.uncapped.includes(t) ? i : -1)).filter(i => i >= 0));
+      const S = set.map(a => set.map(b => { const x = ret[a], y = ret[b]; let s = 0; for (let i = 0; i < x.length; i++) s += (x[i] - mom(a).m) * (y[i] - mom(b).m); return s / (x.length - 1) * W; }));
+      const cov = S.map((r, i) => r.map((x, j) => (i === j ? x : 0.85 * x)));
+      const mu = set.map(t => mom(t).mu);
+      return o.mode === "minvol" ? solveMV(cov, mu.map(() => 0), 1, bd) : maxSharpe(frontier(cov, mu, bd, 30), rf).w;
+    };
+    let w = optimize();
+    while (added.length < o.k) {
+      const p = ret[set[0]].map((_, i) => sum(set.map((t, j) => w[j] * ret[t][i])));
+      const mp = mean(p), sp = Math.sqrt(sum(p.map(x => (x - mp) ** 2)) / (p.length - 1) * W), mup = sum(set.map((t, j) => w[j] * mom(t).mu));
+      const score = (mu, sd) => (o.mode === "minvol" ? -sd : (mu - rf) / sd);
+      const now = score(mup, sp), list = [];
+      for (const t of o.cand) {
+        if (set.includes(t)) continue;
+        const c = mom(t), r = ret[t]; let cv = 0; for (let i = 0; i < r.length; i++) cv += (p[i] - mp) * (r[i] - c.m);
+        cv = cv / (r.length - 1) * W;
+        const top = o.uncapped.includes(t) ? 0.6 : o.cap;
+        let best = now;
+        for (let k = 1; k <= 8; k++) {
+          const a = top * k / 8, sd = Math.sqrt((1 - a) ** 2 * sp * sp + a * a * c.sd * c.sd + 2 * a * (1 - a) * cv);
+          best = Math.max(best, score((1 - a) * mup + a * c.mu, sd));
+        }
+        if (best - now > (o.mode === "minvol" ? 0.001 : 0.005)) list.push({ t, gain: best - now });
+      }
+      list.sort((a, b) => b.gain - a.gain);
+      // descarta casi-duplicados (correlación > 0,9 con algo que ya está)
+      const pick = list.find(x => set.every(s => {
+        const a = ret[x.t], b = ret[s], ma = mom(x.t), mc = mom(s); let c = 0; for (let i = 0; i < a.length; i++) c += (a[i] - ma.m) * (b[i] - mc.m);
+        return c / Math.sqrt(ma.sq * mc.sq) <= 0.9;
+      }));
+      if (!pick) break;
+      set.push(pick.t); added.push(pick.t); w = optimize();
+    }
+    return { set, w, added: added.filter(t => w[set.indexOf(t)] >= 0.01) };
+  }
+
   /* "YPF 26000", "AMZN 25%", "MU", "AVGO 2000 fijo" */
   function parsePortfolio(text) {
     const out = [], bad = [];
@@ -287,6 +336,6 @@
   }
 
   const api = { DAYS, sum, mean, std, dot, quantile, alignReturns, covariance, correlation, portVol, riskContrib, metrics, expectedReturns,
-    project, bounds, solveMV, frontier, maxSharpe, targetVol, riskParity, hrp, inverse, blackLitterman, backtest, drawdownSeries, monteCarlo, regress, parsePortfolio };
+    project, bounds, solveMV, frontier, maxSharpe, targetVol, riskParity, hrp, inverse, blackLitterman, backtest, drawdownSeries, monteCarlo, regress, completar, parsePortfolio };
   if (typeof module !== "undefined") module.exports = api; else g.PM = api;
 })(this);

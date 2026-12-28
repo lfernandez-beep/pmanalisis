@@ -39,3 +39,10 @@ def test_no_guarda_la_rueda_abierta():
     m = pd.DataFrame({"A": [1, 2]}, index=pd.to_datetime(["2026-12-24", "2026-12-28"]))
     assert len(solo_ruedas_cerradas(m, pd.Timestamp("2026-12-28 11:00", tz="America/New_York"))) == 1
     assert len(solo_ruedas_cerradas(m, pd.Timestamp("2026-12-28 18:00", tz="America/New_York"))) == 2
+
+
+def test_semanal(tmp_path):
+    from export_web import exportar_semanal
+    d = pd.bdate_range("2025-01-06", periods=10)
+    exportar_semanal(pd.DataFrame({"A": [100.0] * 5 + [110.0] * 5}, index=d), tmp_path)
+    assert json.loads((tmp_path / "semanal.json").read_text()) == {"fechas": ["2025-01-17"], "r": {"A": [1000]}}

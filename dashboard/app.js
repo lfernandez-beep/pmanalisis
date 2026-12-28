@@ -148,7 +148,8 @@
     charts.push({ id, type: "line", series, labels, fmt, L, W });
     return legend(series) + `<svg id="${id}" viewBox="0 0 ${W} ${H}" role="img">${g}<line class="cross" y1="8" y2="${H - B}" stroke="var(--ink2)" visibility="hidden"/></svg>`;
   }
-  function scatter(front, points) {
+  function scatter(curves, points) {
+    const front = curves.flatMap(c => c.pts);
     const W = 800, H = 300, L = 48, B = 34, id = "c" + charts.length;
     const xs = front.map(p => p.vol).concat(points.map(p => p.vol)), ys = front.map(p => p.ret).concat(points.map(p => p.ret));
     const x0 = Math.min(...xs) * .9, x1 = Math.max(...xs) * 1.05, y0 = Math.min(...ys, 0), y1 = Math.max(...ys) * 1.08;
@@ -156,7 +157,7 @@
     let g = "";
     for (let k = 0; k <= 4; k++) { const v = y0 + (y1 - y0) * k / 4, u = x0 + (x1 - x0) * k / 4; g += `<line x1="${L}" x2="${W - 60}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 5}" y="${y(v) + 4}" text-anchor="end">${pct(v, 0)}</text><text x="${x(u)}" y="${H - 18}" text-anchor="middle">${pct(u, 0)}</text>`; }
     g += `<text x="${W / 2}" y="${H - 3}" text-anchor="middle">Volatilidad anual → · Retorno esperado ↑</text>`;
-    g += `<polyline fill="none" stroke="var(--s1)" stroke-width="2" points="${[...front].sort((a, b) => a.vol - b.vol).map(p => `${x(p.vol)},${y(p.ret)}`).join(" ")}"/>`;
+    g += curves.map(c => `<polyline fill="none" stroke="var(${c.c})" stroke-width="2"${c.dash ? ' stroke-dasharray="5 4"' : ""} points="${[...c.pts].sort((a, b) => a.vol - b.vol).map(p => `${x(p.vol)},${y(p.ret)}`).join(" ")}"/>`).join("");
     g += points.map(p => `<circle cx="${x(p.vol)}" cy="${y(p.ret)}" r="${p.big ? 6 : 4}" fill="var(${p.c})" stroke="var(--card)" stroke-width="2" data-tip="${esc(p.name)}&#10;vol ${pct(p.vol)} · ret ${pct(p.ret)}"/>${p.label ? `<text x="${x(p.vol) + 8}" y="${y(p.ret) + 4}">${esc(p.label)}</text>` : ""}`).join("");
     return `<svg id="${id}" viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
   }
@@ -208,7 +209,7 @@
       pts.push({ name: "Propuesta", label: "Propuesta", c: "--s3", big: true, vol: PM.portVol(w, R.cov), ret: PM.dot(w, R.mu) + R.prop.cash * R.rf });
       return card("Qué hacer · " + nameOfSel(), table(["Ticker", "Actual", "Objetivo", "Operación", "Acción", "Ret. esperado", "Volatilidad"], rows), "El retorno esperado es un supuesto (CAPM mezclado con historia y tus vistas), no un pronóstico. Cambiá la prima y el peso histórico para ver cuánto se mueve el resultado.") +
         card("Todas las estrategias", table(["Ticker", ...keys.map(k => STRATS[k].replace("Perfil ", "").replace(/ \(vol ≤ (\d+%)\)/, " $1"))], comp)) +
-        card("Frontera eficiente", scatter(front, pts));
+        card("Frontera eficiente", scatter([{ pts: front, c: "--s1" }], pts), "Respeta el tope por activo y las posiciones fijas, por eso tu cartera actual puede quedar por fuera de la línea.");
     },
     "Backtest"() {
       const series = [{ name: "Propuesta (dentro de muestra)", c: "--s1", v: R.propBT.eq }, { name: "SPY", c: "--s2", v: R.spy.eq }];
@@ -340,6 +341,7 @@
 
   let timer;
   function cambio(redraw = true) {
+    limpiarSugerencias();
     guardar(); if (redraw) drawRows(); drawSide();
     clearTimeout(timer); timer = setTimeout(recalcular, 350);
   }
@@ -358,7 +360,7 @@
     $("#estado").textContent = "";
   }
   async function abrir(id) {
-    DB.active = id; guardar(); R = null;
+    DB.active = id; guardar(); R = null; limpiarSugerencias();
     await Promise.all(P().rows.filter(r => INDEX.activos[r.t]).map(r => serie(r.t)));
     drawRows(); drawSide(); vista("cartera"); recalcular();
   }
@@ -371,6 +373,94 @@
       if (INDEX.activos[t]) await serie(t);
     }
     if (n) cambio(); return n;
+  }
+
+  /* ---------- completar cartera ---------- */
+  let SEMANAL = null, SUG = null;
+  // Inversos y apalancados: pierden valor con el paso del tiempo, no sirven para una cartera de largo plazo
+  const NO_SUGERIR = new Set(("SH PSQ DOG RWM SDS QID DXD TWM SPXU SPXS SQQQ SDOW SRTY TZA SOXS SSO QLD DDM UWM UPRO SPXL TQQQ UDOW TNA URTY SOXL TECL TECS FAS FAZ LABU LABD YINN YANG TMF TMV TBT TBF UVXY VXX VIXY SVXY UVIX SVIX TSLL TSLQ NVDL NVDQ CONL BITX MSTU MSTZ").split(" "));
+  const limpiarSugerencias = () => { SUG = null; $("#sugerencias").innerHTML = ""; };
+
+  async function buscarFaltantes() {
+    const c = P(), box = $("#sugerencias"), btn = $("#completar");
+    const base = c.rows.filter(r => INDEX.activos[r.t]);
+    if (!base.length) return toast("Agregá al menos un activo y después buscá los que faltan.");
+    btn.disabled = true; btn.textContent = "Buscando…";
+    try {
+      if (!SEMANAL) SEMANAL = await getJSON("data/semanal.json");
+      await Promise.all([...base.map(r => r.t), "SPY"].map(serie));
+      const T = SEMANAL.fechas.length, n = Math.min(T, Math.round(+$("#anios").value * 52));
+      const clean = t => { const a = SEMANAL.r[t]; if (!a) return null; const s = a.slice(T - n); let gaps = 0; const out = s.map(x => { if (x == null) { gaps++; return 0; } return x / 1e4; }); return gaps <= n * .02 && out.every(x => Math.abs(x) < .8) ? out : null; };
+      const ret = {}, rf = INDEX.risk_free_rate || 0, adv = +$("#c-adv").value * 1e6, tipo = $("#c-tipo").value, cand = [];
+      const corto = [];
+      for (const r of base) { const s = clean(r.t); if (s) ret[r.t] = s; else corto.push(r.t); }
+      const usables = base.filter(r => ret[r.t]);
+      if (!usables.length) throw new Error("Tus activos no tienen historia suficiente para este período. Probá con 3 años.");
+      for (const [t, a] of Object.entries(INDEX.activos)) {
+        if (ret[t] || NO_SUGERIR.has(t) || !a.adv || a.adv < adv) continue;
+        if (a.tipo !== "equity" && a.beta < -0.3) continue; // otros inversos
+        if (tipo === "equity" ? a.tipo !== "equity" : tipo === "etf" ? a.tipo === "equity" : false) continue;
+        const s = clean(t); if (!s) continue;
+        const vol = PM.std(s) * Math.sqrt(52);
+        if (vol > .6 || (a.tipo === "equity" && vol < .08)) continue; // apalancados y precios "clavados" por una compra anunciada
+        ret[t] = s; cand.push(t);
+      }
+      const bench = clean("SPY"), tot = PM.sum(usables.map(value)), fixed = {};
+      usables.forEach(r => { if (r.fixed && tot) fixed[r.t] = value(r) / tot; });
+      const opts = { base: usables.map(r => r.t), fixed, cand, k: +$("#c-n").value, rf, erp: $("#erp").value / 100, wHist: $("#whist").value / 100,
+        cap: Math.max(.01, $("#tope").value / 100), mode: $("#estrategia").value === "mv" ? "minvol" : "sharpe", uncapped: ["VGSH", "SHY", "BIL", "SGOV"] };
+      await new Promise(r => setTimeout(r, 30));
+      const found = PM.completar({ ...opts, ret, bench });
+
+      // prueba fuera de muestra: elegir sin ver el último año y medir en ese año
+      let prueba = null;
+      if (n >= 156) {
+        const cut = a => a.slice(0, n - 52), past = {}; Object.keys(ret).forEach(t => { past[t] = cut(ret[t]); });
+        const con = PM.completar({ ...opts, ret: past, bench: cut(bench) }), sin = PM.completar({ ...opts, ret: past, bench: cut(bench), k: 0 });
+        const medir = p => { const r = bench.slice(n - 52).map((_, i) => PM.sum(p.set.map((t, j) => p.w[j] * ret[t][n - 52 + i]))); const v = r.reduce((a, x) => a * (1 + x), 1) - 1, vol = PM.std(r) * Math.sqrt(52); return { v, vol }; };
+        prueba = { sin: medir(sin), con: medir(con), elegidos: con.added };
+      }
+
+      // pesos finales con la estrategia elegida, sobre datos diarios
+      const D = INDEX.fechas, last = D[D.length - 1], from = (Number(last.slice(0, 4)) - +$("#anios").value) + last.slice(4);
+      await Promise.all(found.added.map(serie));
+      const armar = tickers => {
+        const al = PM.alignReturns(D, cache, [...tickers, "SPY"], from), m = tickers.length, cols = al.cols.slice(0, m), cov = PM.covariance(cols);
+        const mu = PM.expectedReturns(cols, al.cols[m], rf, opts.erp, opts.wHist), fx = {};
+        tickers.forEach((t, i) => { if (t in fixed) fx[i] = fixed[t]; });
+        const s = weightsFor($("#estrategia").value, cov, mu, fx, opts.cap, rf, tickers);
+        const exp = PM.dot(s.w, mu) + s.cash * rf, vol = PM.portVol(s.w, cov);
+        return { tickers, w: s.w, cash: s.cash, exp, vol, sharpe: vol ? (exp - rf) / vol : 0, cov };
+      };
+      const antes = armar(opts.base), despues = armar([...opts.base, ...found.added]);
+      SUG = { id: c.id, despues, total: tot, extra: base.filter(r => !ret[r.t]).map(r => ({ ...r })) };
+
+      if (!found.added.length) { box.innerHTML = `<p class="aviso">No encontré ningún activo que mejore la cartera con estos filtros.</p>`; return; }
+      const R2 = despues, corr = PM.correlation(R2.cov);
+      const filas = found.added.map(t => {
+        const i = R2.tickers.indexOf(t), a = INDEX.activos[t], parecido = Math.max(...opts.base.map((_, j) => corr[i][j]));
+        return [`<b>${esc(t)}</b>`, TIPOS[a.tipo] || a.tipo, pct(R2.w[i]), SUG.total ? usd(R2.w[i] * SUG.total) : "–", pct(a.ret), pct(a.vol), num(parecido)];
+      }).sort((a, b) => parseFloat(b[2]) - parseFloat(a[2]));
+      if (R2.cash > .001) filas.push(["<b>Caja</b>", "T-Bill", pct(R2.cash), SUG.total ? usd(R2.cash * SUG.total) : "–", pct(rf), "–", "–"]);
+      const fila = (l, x) => [l, pct(x.exp), pct(x.vol), num(x.sharpe)];
+      box.innerHTML = `<h3>Activos para sumar (revisé ${cand.length})</h3>` +
+        table(["Ticker", "Tipo", "Peso", "Monto", "Retorno histórico", "Volatilidad", "Correlación máx. con lo tuyo"], filas) +
+        `<h3>Antes y después</h3>` + table(["", "Retorno esperado", "Volatilidad", "Sharpe"], [fila("Solo tus activos", antes), fila("Completada", despues)]) +
+        (prueba ? `<h3>Prueba con el último año, que la búsqueda no vio</h3>` + table(["", "Rindió", "Volatilidad"], [["Solo tus activos", pct(prueba.sin.v), pct(prueba.sin.vol)], ["Completada", pct(prueba.con.v), pct(prueba.con.vol)]]) +
+          `<p class="nota">Hace un año habría sumado: ${esc(prueba.elegidos.join(", ") || "nada")}.</p>` : "") +
+        (corto.length ? `<p class="aviso">Sin historia suficiente, no entraron en la búsqueda: ${esc(corto.join(", "))}.</p>` : "") +
+        `<p><button id="usar" class="primario">Crear cartera completada</button></p><p class="nota">Se eligen mirando el pasado entre miles de activos, así que la mejora esperada está inflada. Tomalo como una lista para estudiar, no como una orden de compra.</p>`;
+    } catch (e) { console.error(e); box.innerHTML = `<p class="aviso">${esc(e.message)}</p>`; }
+    finally { btn.disabled = false; btn.textContent = "Buscar activos faltantes"; }
+  }
+
+  function usarSugerencia() {
+    if (!SUG) return;
+    const d = SUG.despues, base = SUG.total || 100000;
+    const rows = d.tickers.map((t, i) => ({ t, q: Math.round(d.w[i] * base), u: "usd", fixed: false })).filter(r => r.q > 0);
+    const c = nueva(`${P().name} (completada)`, rows.concat(SUG.extra)), cash = d.cash;
+    DB.list.push(c); abrir(c.id);
+    toast("Cartera completada creada" + (cash > .001 ? `. Quedan ${pct(cash)} en caja, fuera de la lista.` : "."));
   }
 
   /* ---------- explorador ---------- */
@@ -407,7 +497,26 @@
     series.push({ name: "SPY", c: "--otros", v: PM.backtest(al.rows, al.dates, tickers.map(t => (t === "SPY" ? 1 : 0)), "n").eq });
     const before = charts.length, html = lines(series, al.dates, v => v.toFixed(2)); charts.slice(before).forEach(c => { c.keep = true; });
     const filas = [["Valor", r => usd(r.tot)], ["Posición más grande", r => r.top], ["CAGR", r => pct(r.m.cagr)], ["Volatilidad", r => pct(r.m.vol)], ["Sharpe", r => num(r.m.sharpe)], ["Peor caída", r => pct(r.m.mdd)], ["Beta vs SPY", r => num(r.m.beta)], ["CVaR 95% diario", r => pct(r.m.cvar95)]];
-    box.innerHTML = card("Tus carteras lado a lado", table(["", ...res.map(r => esc(r.name))], filas.map(([l, f]) => [l, ...res.map(r => esc(f(r)))])), `Mismo período para todas: ${al.dates[0]} a ${al.dates[al.dates.length - 1]}, con los pesos de hoy.`) +
+    const cols = al.cols, cov = PM.covariance(cols), mu = PM.expectedReturns(cols, bench, rf, $("#erp").value / 100, $("#whist").value / 100);
+    const sub = idx => ({ cov: idx.map(i => idx.map(j => cov[i][j])), mu: idx.map(i => mu[i]), bd: PM.bounds(idx.length) });
+    const curves = [], points = [], mejora = [];
+    const union = [...new Set(list.flatMap(c => c.rows.filter(r => INDEX.activos[r.t] && r.q > 0).map(r => r.t)))].map(t => tickers.indexOf(t));
+    if (union.length > 1) { const u = sub(union); curves.push({ name: "Frontera con todos los activos", c: "--otros", dash: true, pts: PM.frontier(u.cov, u.mu, u.bd) }); }
+    list.slice(0, 5).forEach((c, k) => {
+      const tot = total(c), own = c.rows.filter(r => INDEX.activos[r.t] && r.q > 0), idx = own.map(r => tickers.indexOf(r.t)), w = own.map(r => value(r) / tot), m = sub(idx);
+      const vol = PM.portVol(w, m.cov), ret = PM.dot(w, m.mu), color = `--k${k + 1}`;
+      points.push({ name: c.name, label: c.name.slice(0, 18), c: color, big: true, vol, ret });
+      if (idx.length < 2) return mejora.push([c.name, pct(vol), pct(ret), "–", "–"]);
+      curves.push({ name: c.name, c: color, dash: k % 2 === 1, pts: PM.frontier(m.cov, m.mu, m.bd) });
+      const best = PM.targetVol(m.cov, m.mu, m.bd, vol, rf);
+      mejora.push([c.name, pct(vol), pct(ret), pct(best.ret), best.ret - ret > .001 ? "+" + pct(best.ret - ret) : "Ya está sobre la frontera"]);
+    });
+    const spy = tickers.indexOf("SPY");
+    points.push({ name: "SPY", label: "SPY", c: "--ink2", vol: Math.sqrt(cov[spy][spy]), ret: mu[spy] });
+    const frontera = card("Frontera eficiente", legend(curves) + scatter(curves, points) +
+      table(["Cartera", "Volatilidad", "Retorno esperado", "Con sus activos y ese riesgo", "Diferencia"], mejora.map(f => f.map((x, i) => (i ? x : esc(x))))),
+      "Cada línea muestra lo mejor que se puede lograr repartiendo los activos de esa cartera, sin tope por activo y sin posiciones fijas. Si dos carteras tienen los mismos activos, sus líneas coinciden. El retorno esperado es un supuesto, no un pronóstico.");
+    box.innerHTML = frontera + card("Tus carteras lado a lado", table(["", ...res.map(r => esc(r.name))], filas.map(([l, f]) => [l, ...res.map(r => esc(f(r)))])), `Mismo período para todas: ${al.dates[0]} a ${al.dates[al.dates.length - 1]}, con los pesos de hoy. Una cartera propuesta o completada se eligió mirando este mismo pasado, así que acá se ve mejor de lo que es.`) +
       card("Crecimiento de 1 dólar", html, res.length > 5 ? "El gráfico muestra las primeras 5." : "");
   }
 
@@ -490,6 +599,9 @@
       DB.list.push(c); abrir(c.id);
       toast("Propuesta guardada como cartera nueva" + (cash > .001 ? `. Quedan ${pct(cash)} en caja, fuera de la lista.` : "."));
     });
+    $("#completar").addEventListener("click", buscarFaltantes);
+    $("#sugerencias").addEventListener("click", e => { if (e.target.id === "usar") usarSugerencia(); });
+    ["c-n", "c-tipo", "c-adv"].forEach(id => $("#" + id).addEventListener("change", limpiarSugerencias));
     $("#imprimir").addEventListener("click", () => window.print());
     $("#exportar").addEventListener("click", () => {
       const a = document.createElement("a");

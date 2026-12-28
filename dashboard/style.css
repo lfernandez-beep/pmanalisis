@@ -36,7 +36,9 @@ textarea{resize:vertical}label{display:block;color:var(--ink2);font-size:12.5px;
 .strip>div{display:flex;gap:2px;height:34px;border-radius:9px;overflow:hidden}.strip i{display:flex;align-items:center;min-width:2px;padding-left:5px;overflow:hidden;transition:flex-grow .35s}
 .strip em{font:700 11.5px Manrope,system-ui,sans-serif;background:#ffffffe6;color:#101a33;border-radius:5px;padding:2px 6px;white-space:nowrap}
 #v-cartera{display:grid;grid-template-columns:minmax(0,1fr) 290px;column-gap:18px;align-items:start}
-#v-cartera>.titulo,#v-cartera>#total,#v-cartera>#franjas,#v-cartera>.resultados{grid-column:1/-1}
+#v-cartera>.titulo,#v-cartera>#total,#v-cartera>#franjas,#v-cartera>.completar,#v-cartera>.resultados{grid-column:1/-1}
+.completar{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}.completar>div:first-child{flex:1 1 260px}.completar h2{margin:0;font-size:16px}.completar .nota{margin:2px 0 0}
+.completar label{flex:0 1 190px}#sugerencias{flex:1 1 100%;min-width:0}#sugerencias:empty{display:none}#sugerencias h3{font-size:14px;margin:14px 0 4px}
 .panel,.card,.kpi{background:var(--card);border-radius:16px;box-shadow:0 1px 2px #101a3310}
 .panel,.card{padding:18px;margin-top:14px;min-width:0}
 #agregar,.filtros{display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap}#agregar input{flex:1 1 200px;width:auto}.filtros>*{width:auto}.filtros input{flex:1 1 160px}
@@ -78,4 +80,4 @@ svg{width:100%;height:auto;display:block}svg text{fill:var(--ink2);font-size:11p
   .pos td{border:0;padding:3px 5px}.pos td:nth-child(1){grid-area:a}.pos td:nth-child(3){grid-area:q}.pos td:nth-child(4){grid-area:w;font-weight:800}.pos td:nth-child(5){grid-area:l}.pos td:nth-child(6){grid-area:d}
   .pos .monto{justify-content:stretch}.pos .monto input{flex:1;min-width:0;width:auto;text-align:left}.pos .ocultable{display:none}
 }
-@media print{aside,#meta,.acciones,.editor form,.editor details,.ajustes,#tabs,.del,#toast,#tip{display:none!important}body{display:block;background:#fff}#v-cartera{display:block}.card,.panel,.kpi{box-shadow:none;border:1px solid #ddd;break-inside:avoid}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+@media print{aside,#meta,.acciones,.editor form,.editor details,.ajustes,.completar,#tabs,.del,#toast,#tip{display:none!important}body{display:block;background:#fff}#v-cartera{display:block}.card,.panel,.kpi{box-shadow:none;border:1px solid #ddd;break-inside:avoid}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
