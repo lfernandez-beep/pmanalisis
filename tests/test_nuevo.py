@@ -32,3 +32,10 @@ def test_liquidez_en_usd():
     d = pd.bdate_range("2025-01-01", periods=2)
     r = resumir(pd.Series([1000.0, 1000], index=d), pd.Series([10, 30], index=d), 1000)
     assert r["ars"] == 20000 and r["usd"] == 20
+
+
+def test_no_guarda_la_rueda_abierta():
+    from update import solo_ruedas_cerradas
+    m = pd.DataFrame({"A": [1, 2]}, index=pd.to_datetime(["2026-12-24", "2026-12-28"]))
+    assert len(solo_ruedas_cerradas(m, pd.Timestamp("2026-12-28 11:00", tz="America/New_York"))) == 1
+    assert len(solo_ruedas_cerradas(m, pd.Timestamp("2026-12-28 18:00", tz="America/New_York"))) == 2

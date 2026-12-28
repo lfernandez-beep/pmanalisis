@@ -53,6 +53,14 @@ def hacer_upsert(matriz_existente: pd.DataFrame, matriz_nueva: pd.DataFrame) -> 
     return matriz_nueva.combine_first(matriz_existente).sort_index()
 
 
+def solo_ruedas_cerradas(matriz: pd.DataFrame, ahora: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Saca la vela de hoy si la rueda de Nueva York todavía no cerró."""
+    ahora = ahora if ahora is not None else pd.Timestamp.now(tz="America/New_York")
+    hoy = ahora.tz_localize(None).normalize()
+    limite = hoy + pd.Timedelta(days=1) if ahora.hour >= 17 else hoy
+    return matriz[matriz.index < limite]
+
+
 def main(completo: bool = False):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     import backfill
@@ -97,6 +105,7 @@ def main(completo: bool = False):
             precios = hacer_upsert(precios, p_new)
             volumen = hacer_upsert(volumen, v_new[p_new.columns])
 
+    precios, volumen = solo_ruedas_cerradas(precios), solo_ruedas_cerradas(volumen)
     precios.to_parquet(PRICES_PARQUET)
     volumen.to_parquet(VOLUME_PARQUET)
     logger.info(f"Base: {precios.shape[0]} fechas x {precios.shape[1]} tickers, hasta {precios.index.max().date()}")

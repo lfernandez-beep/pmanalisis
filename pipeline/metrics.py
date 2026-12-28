@@ -97,17 +97,20 @@ def jensen_alpha(retorno_anualizado: float, rf_anual: float, beta: float, retorn
 
 
 def tasa_con_respaldo(serie_fred, ticker_yahoo, valor_previo, fecha_previa):
-    """FRED; si falla, Yahoo; si falla, el último valor guardado (con su fecha a la vista)."""
-    try:
-        return obtener_risk_free_rate(serie=serie_fred)
-    except Exception as e:
-        logger.warning(f"FRED falló para {serie_fred}: {e}")
+    """
+    Yahoo primero (FRED suele no responder desde GitHub Actions); si falla, FRED;
+    si fallan los dos, el último valor guardado, con su fecha a la vista.
+    """
     try:
         import yfinance as yf
         h = yf.Ticker(ticker_yahoo).history(period="10d")["Close"].dropna()
         return float(h.iloc[-1]) / 100.0, str(h.index[-1].date())
     except Exception as e:
         logger.warning(f"Yahoo falló para {ticker_yahoo}: {e}")
+    try:
+        return obtener_risk_free_rate(serie=serie_fred)
+    except Exception as e:
+        logger.warning(f"FRED falló para {serie_fred}: {e}")
     return valor_previo, fecha_previa
 
 

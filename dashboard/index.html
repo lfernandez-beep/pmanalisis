@@ -2,33 +2,94 @@
 <html lang="es">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Portfolio Lab</title><link rel="stylesheet" href="style.css">
+<title>Portfolio Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><div><h1>Portfolio Lab</h1><p id="meta">Cargando datos…</p></div></header>
-<main>
-<section class="card" id="entrada">
-  <div class="cols">
-    <div>
-      <label for="pf">Tu cartera: un ticker por línea y el monto en USD (o %). Sumá <b>fijo</b> para no moverlo. Sin monto = candidato.</label>
-      <textarea id="pf" rows="11" spellcheck="false" placeholder="AMZN 250000 fijo&#10;YPF 26000&#10;MU 2000&#10;VGSH"></textarea>
-    </div>
-    <div class="opts">
-      <label>Historia <select id="anios"><option value="3">3 años</option><option value="5" selected>5 años</option><option value="12">Toda</option></select></label>
-      <label>Tope por activo (%, no aplica a Treasuries cortos) <input id="tope" type="number" value="20" min="1" max="100"></label>
-      <label>Prima de mercado esperada (%) <input id="erp" type="number" value="5" step="0.5"></label>
-      <label>Peso del retorno histórico (%) <input id="whist" type="number" value="25" min="0" max="100"></label>
-      <label>Propuesta <select id="estrategia"></select></label>
-      <label>Vistas propias (Black-Litterman): ticker, retorno anual %, confianza %<textarea id="vistas" rows="3" placeholder="MU 18 40"></textarea></label>
-      <button id="run">Analizar</button>
-    </div>
+<aside>
+  <div class="marca"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-6 4 3 8-9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Portfolio Lab</div>
+  <nav class="vistas">
+    <button data-view="cartera">Cartera</button>
+    <button data-view="explorar">Explorar activos</button>
+    <button data-view="comparar">Comparar carteras</button>
+  </nav>
+  <h2>Mis carteras</h2>
+  <div id="lista"></div>
+  <button id="nueva">+ Nueva cartera</button>
+  <div class="respaldo">
+    <button id="exportar">Descargar respaldo</button>
+    <label class="btn">Importar respaldo<input id="importar" type="file" accept=".json" hidden></label>
+    <p>Tus carteras se guardan solo en este navegador. El respaldo sirve para pasarlas a otro dispositivo.</p>
   </div>
-  <div id="avisos"></div>
-</section>
-<nav id="tabs" hidden></nav>
-<div id="out"></div>
+</aside>
+
+<main>
+  <div id="meta"><span>Cargando datos…</span></div>
+
+  <section id="v-cartera">
+    <div class="titulo">
+      <input id="nombre" aria-label="Nombre de la cartera">
+      <div class="acciones"><button id="duplicar">Duplicar</button><button id="borrar">Borrar</button><button id="imprimir">Exportar PDF</button></div>
+    </div>
+    <div id="total"></div>
+    <div id="franjas"></div>
+
+    <div class="panel editor">
+      <form id="agregar">
+        <input id="ticker" list="tickers" placeholder="Buscar ticker para agregar (ej. YPF, SPY, MU)" autocomplete="off" aria-label="Ticker a agregar">
+        <datalist id="tickers"></datalist>
+        <button class="primario">Agregar</button>
+      </form>
+      <div class="scroll"><table class="pos"><thead><tr><th>Activo</th><th class="ocultable">Último precio</th><th>Tenencia</th><th>Peso</th><th>Optimizador</th><th></th></tr></thead><tbody id="filas"></tbody></table></div>
+      <p id="vacio" class="nota">Cartera vacía. Buscá un ticker arriba, elegí desde «Explorar activos» o pegá tu lista.</p>
+      <details><summary>Pegar una lista</summary>
+        <textarea id="pegar" rows="4" placeholder="AMZN 250000&#10;YPF 26000 fijo"></textarea>
+        <button id="pegar-ok" type="button">Cargar lista</button>
+      </details>
+    </div>
+
+    <div class="panel ajustes">
+      <label class="ancho">Qué optimizar<select id="estrategia"></select></label>
+      <label>Historia<select id="anios"><option value="3">3 años</option><option value="5" selected>5 años</option><option value="12">Toda</option></select></label>
+      <label>Tope por activo (%)<input id="tope" type="number" value="20" min="1" max="100"></label>
+      <details><summary>Supuestos y vistas propias</summary>
+        <div class="grid">
+          <label>Prima de mercado (%)<input id="erp" type="number" value="5" step="0.5"></label>
+          <label>Peso del retorno histórico (%)<input id="whist" type="number" value="25" min="0" max="100"></label>
+        </div>
+        <label>Vistas (Black-Litterman): ticker, retorno anual %, confianza %<textarea id="vistas" rows="3" placeholder="MU 18 40"></textarea></label>
+      </details>
+      <button id="aplicar" class="primario" disabled>Guardar propuesta como cartera</button>
+      <p class="nota">El tope no se aplica a Treasuries cortos. «Fija» mantiene esa posición y optimiza el resto.</p>
+    </div>
+
+    <div class="resultados">
+      <p id="estado" role="status"></p>
+      <div id="avisos"></div>
+      <div id="tabs" role="tablist" hidden></div>
+      <div id="out"></div>
+    </div>
+  </section>
+
+  <section id="v-explorar" hidden>
+    <h1>Explorar activos</h1>
+    <div class="panel">
+      <div class="filtros">
+        <input id="q" placeholder="Filtrar por ticker" aria-label="Filtrar por ticker">
+        <select id="ftipo" aria-label="Tipo"><option value="">Todos los tipos</option><option value="equity">Acciones</option><option value="etf">ETF</option><option value="bond_etf">Bonos</option></select>
+        <button id="top20">+ Top 20 por Sharpe</button>
+      </div>
+      <p id="conteo" class="nota"></p>
+      <div class="scroll alta"><table id="uni"></table></div>
+      <p class="nota">Métricas sobre toda la historia disponible de cada activo. «Top 20» exige al menos 3 años de datos; que hayan rendido bien no anticipa que sigan.</p>
+    </div>
+  </section>
+
+  <section id="v-comparar" hidden><h1>Comparar carteras</h1><div id="comp"></div></section>
 </main>
-<div id="tip" hidden></div>
+<div id="tip" hidden></div><div id="toast" role="status" hidden></div>
 <script src="core.js"></script><script src="app.js"></script>
 </body>
 </html>

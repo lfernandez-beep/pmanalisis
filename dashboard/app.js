@@ -10,7 +10,8 @@
   const ALIAS = { PAMP: "PAM", YPFD: "YPF" };
   const LOCAL = { PAM: "PAMP", YPF: "YPFD" };
   const FACTORS = ["SPY", "IWM", "IWD", "IWF", "MTUM", "IEF"];
-  let INDEX, AR = null, HOLD = null, R = null, tab = "Diagnóstico";
+  const TIPOS = { equity: "Acción", etf: "ETF", bond_etf: "Bonos" };
+  let INDEX, AR = null, HOLD = null, R = null, tab = "Diagnóstico", seq = 0;
   const cache = {};
 
   const getJSON = async (url, optional) => {
@@ -18,7 +19,27 @@
     catch (e) { if (optional) return null; throw e; }
   };
   const serie = async t => cache[t] || (cache[t] = await getJSON(`data/p/${encodeURIComponent(t)}.json`));
-  const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* sin storage */ } } };
+  const lastPrice = t => { const s = cache[t]; if (s) for (let i = s.v.length - 1; i >= 0; i--) if (s.v[i] != null) return s.v[i]; return null; };
+
+  /* ---------- carteras guardadas en este navegador ---------- */
+  const KEY = "portfoliolab.v2";
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const nueva = (name, rows = []) => ({ id: uid(), name, rows, views: "" });
+  const validar = d => (d && Array.isArray(d.list) ? d.list : [])
+    .filter(c => c && typeof c.name === "string" && Array.isArray(c.rows))
+    .map(c => ({ id: String(c.id || uid()).replace(/\W/g, ""), name: c.name, views: String(c.views || ""),
+      rows: c.rows.filter(r => r && /^[A-Z][A-Z0-9.\-]*$/.test(r.t)).map(r => ({ t: r.t, q: Math.max(0, +r.q || 0), u: r.u === "sh" ? "sh" : "usd", fixed: !!r.fixed })) }));
+  function cargar() {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* sin storage */ }
+    const list = validar(d);
+    if (!list.length) list.push(nueva("Mi cartera"));
+    return { list, active: list.some(c => c.id === (d && d.active)) ? d.active : list[0].id };
+  }
+  let DB = cargar();
+  const guardar = () => { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch (e) { toast("Este navegador no deja guardar: exportá un respaldo."); } };
+  const P = () => DB.list.find(c => c.id === DB.active);
+  const value = r => (r.u === "sh" ? r.q * (lastPrice(r.t) || 0) : r.q);
 
   /* ---------- cálculo ---------- */
   const CASHLIKE = ["VGSH", "SHY", "BIL", "SGOV"]; // T-Bills y Treasuries cortos: sin tope
@@ -47,17 +68,17 @@
   }
 
   async function analizar() {
-    const av = [], text = $("#pf").value;
-    store.set("pf", text); store.set("vistas", $("#vistas").value);
-    const { positions, bad } = PM.parsePortfolio(text);
-    if (bad.length) av.push("No entendí estas líneas: " + bad.join(" | "));
-    positions.forEach(p => { p.t = ALIAS[p.t] || p.t; });
+    const my = ++seq, av = [], cartera = P();
+    const known = cartera.rows.filter(r => INDEX.activos[r.t]);
+    await Promise.all(known.map(r => serie(r.t)));
+    const positions = cartera.rows.map(r => ({ t: r.t, amt: INDEX.activos[r.t] ? value(r) : null, pct: false, fixed: r.fixed }));
     const missing = positions.filter(p => !INDEX.activos[p.t]);
-    if (missing.length) av.push("Sin datos para: " + missing.map(p => p.t).join(", ") + ". Quedan afuera del cálculo. Para sumarlos, agregalos en data/tickers_extra.txt y corré el workflow.");
+    if (missing.length) av.push("Sin datos para: " + missing.map(p => p.t).join(", ") + ". Quedan afuera del cálculo.");
     let pos = positions.filter(p => INDEX.activos[p.t]);
     if (pos.length < 2) throw new Error("Necesito al menos 2 tickers con datos. " + av.join(" "));
     const need = [...new Set([...pos.map(p => p.t), "SPY", ...FACTORS.filter(t => INDEX.activos[t])])];
     await Promise.all(need.map(serie));
+    if (my !== seq) return;
     const D = INDEX.fechas, last = D[D.length - 1], years = +$("#anios").value;
     const from = (Number(last.slice(0, 4)) - years) + last.slice(4);
     const corto = pos.filter(p => PM.alignReturns(D, cache, [p.t], from).rows.length < 252);
@@ -104,6 +125,7 @@
     const port = w => PM.backtest(rows, al.dates, w.w, "q", rf);
     R = { tickers, pos, al, rows, cols, bench, cov, mu, rf, fixed, cur, total: hasPct ? 0 : total, strat, sel, prop, tope, av,
       curBT: cur && port({ w: cur }), propBT: port(prop), spy: PM.backtest(al.rows.map(r => [r[n]]), al.dates, [1], "n") };
+    drawStrip();
     $("#avisos").innerHTML = av.map(a => `<p class="aviso">${esc(a)}</p>`).join("");
     $("#tabs").hidden = false;
     render();
@@ -272,10 +294,128 @@
   };
 
   function render() {
-    charts = [];
-    $("#tabs").innerHTML = Object.keys(TABS).map(k => `<button aria-selected="${k === tab}">${k}</button>`).join("");
+    charts = charts.filter(c => c.keep);
+    $("#tabs").innerHTML = Object.keys(TABS).map(k => `<button role="tab" aria-selected="${k === tab}">${k}</button>`).join("");
     try { $("#out").innerHTML = TABS[tab](); }
     catch (e) { console.error(e); $("#out").innerHTML = card("No se pudo calcular", `<p>${esc(e.message)}</p>`); }
+  }
+
+  /* ---------- editor ---------- */
+  let toastT;
+  function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 4000); }
+
+  const total = c => PM.sum(c.rows.map(r => (INDEX.activos[r.t] ? value(r) : 0)));
+  function drawSide() {
+    $("#lista").innerHTML = DB.list.map(c => `<button class="pitem" data-id="${c.id}" aria-current="${c.id === DB.active}"><b>${esc(c.name)}</b><small>${c.rows.length} activos${total(c) ? ", " + usd(total(c)) : ""}</small></button>`).join("");
+  }
+  function drawRows() {
+    const c = P(), tot = total(c);
+    $("#nombre").value = c.name;
+    $("#vistas").value = c.views;
+    $("#total").textContent = tot ? usd(tot) : "Sin montos cargados";
+    $("#filas").innerHTML = c.rows.map((r, i) => {
+      const a = INDEX.activos[r.t], px = lastPrice(r.t), v = a ? value(r) : 0;
+      return `<tr data-i="${i}"><td><b>${esc(r.t)}</b><small>${a ? TIPOS[a.tipo] || a.tipo : "sin datos todavía"}</small></td>
+        <td class="ocultable">${px ? "US$ " + px.toFixed(2) : "–"}</td>
+        <td><div class="monto"><input class="q" type="number" min="0" step="any" value="${r.q || ""}" placeholder="0" aria-label="Cantidad de ${esc(r.t)}"><select class="u" aria-label="Unidad"><option value="usd"${r.u === "usd" ? " selected" : ""}>US$</option><option value="sh"${r.u === "sh" ? " selected" : ""}>acciones</option></select></div></td>
+        <td class="peso">${tot && v ? pct(v / tot) : "–"}</td>
+        <td><button class="lock" aria-pressed="${r.fixed}" title="Fija: el optimizador no la mueve">${r.fixed ? "Fija" : "Libre"}</button></td>
+        <td><button class="del" title="Quitar ${esc(r.t)}" aria-label="Quitar ${esc(r.t)}">✕</button></td></tr>`;
+    }).join("");
+    $("#vacio").hidden = c.rows.length > 0;
+    drawStrip();
+  }
+
+  /* Franja de composición: el color sigue al ticker, igual en la actual y en la propuesta. */
+  function drawStrip() {
+    const c = P(), tot = total(c);
+    const cur = c.rows.map(r => ({ t: r.t, w: tot && INDEX.activos[r.t] ? value(r) / tot : 0 })).filter(x => x.w > 0).sort((a, b) => b.w - a.w);
+    const prop = R && R.id === c.id ? R.tickers.map((t, i) => ({ t, w: R.prop.w[i] })).filter(x => x.w > .001).sort((a, b) => b.w - a.w) : [];
+    if (prop.length && R.prop.cash > .001) prop.push({ t: "Caja", w: R.prop.cash });
+    const order = [...new Set([...cur, ...prop].map(x => x.t))];
+    const color = t => (t === "Caja" || order.indexOf(t) > 7 ? "var(--otros)" : `var(--k${order.indexOf(t) + 1})`);
+    const strip = (label, data) => data.length ? `<div class="strip"><span>${label}</span><div>${data.map(x => `<i style="flex:${x.w};background:${color(x.t)}" data-tip="${esc(x.t)} ${pct(x.w)}">${x.w > .07 ? `<em>${esc(x.t)} ${pct(x.w, 0)}</em>` : ""}</i>`).join("")}</div></div>` : "";
+    $("#franjas").innerHTML = strip("Hoy", cur) + strip("Propuesta", prop);
+  }
+
+  let timer;
+  function cambio(redraw = true) {
+    guardar(); if (redraw) drawRows(); drawSide();
+    clearTimeout(timer); timer = setTimeout(recalcular, 350);
+  }
+  async function recalcular() {
+    const c = P();
+    const usable = c.rows.filter(r => INDEX.activos[r.t]).length;
+    if (usable < 2) {
+      seq++; R = null; $("#tabs").hidden = true; $("#out").innerHTML = ""; $("#avisos").innerHTML = ""; $("#aplicar").disabled = true;
+      await Promise.all(c.rows.filter(r => INDEX.activos[r.t]).map(r => serie(r.t))); drawRows(); drawSide(); return;
+    }
+    $("#estado").textContent = "Calculando…";
+    await new Promise(r => setTimeout(r, 20));
+    const id = c.id;
+    try { await analizar(); if (R) R.id = id; drawStrip(); $("#aplicar").disabled = false; }
+    catch (e) { console.error(e); R = null; $("#avisos").innerHTML = `<p class="aviso">${esc(e.message)}</p>`; $("#out").innerHTML = ""; $("#tabs").hidden = true; $("#aplicar").disabled = true; drawStrip(); }
+    $("#estado").textContent = "";
+  }
+  async function abrir(id) {
+    DB.active = id; guardar(); R = null;
+    await Promise.all(P().rows.filter(r => INDEX.activos[r.t]).map(r => serie(r.t)));
+    drawRows(); drawSide(); vista("cartera"); recalcular();
+  }
+  async function agregar(tickers) {
+    const c = P(); let n = 0;
+    for (let t of tickers) {
+      t = ALIAS[t] || t;
+      if (c.rows.some(r => r.t === t)) continue;
+      c.rows.push({ t, q: 0, u: "usd", fixed: false }); n++;
+      if (INDEX.activos[t]) await serie(t);
+    }
+    if (n) cambio(); return n;
+  }
+
+  /* ---------- explorador ---------- */
+  let orden = { col: "sharpe", dir: -1 };
+  function drawExplorar() {
+    const q = $("#q").value.trim().toUpperCase(), tipo = $("#ftipo").value;
+    const list = Object.entries(INDEX.activos).map(([t, a]) => ({ t, ...a })).filter(a => (!q || a.t.includes(q)) && (!tipo || a.tipo === tipo))
+      .sort((a, b) => { const x = a[orden.col], y = b[orden.col]; return x == null ? 1 : y == null ? -1 : (typeof x === "string" ? x.localeCompare(y) : x - y) * orden.dir; });
+    drawExplorar.list = list;
+    const en = new Set(P().rows.map(r => r.t));
+    const cols = [["t", "Ticker"], ["tipo", "Tipo"], ["ret", "Retorno anual"], ["vol", "Volatilidad"], ["sharpe", "Sharpe"], ["beta", "Beta"], ["adv", "Volumen diario"]];
+    $("#uni").innerHTML = `<thead><tr><th></th>${cols.map(([k, l]) => `<th data-col="${k}" tabindex="0">${l}${orden.col === k ? (orden.dir > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead><tbody>${list.slice(0, 150).map(a =>
+      `<tr><td><button class="add" data-t="${esc(a.t)}"${en.has(a.t) ? " disabled" : ""}>${en.has(a.t) ? "✓" : "+"}</button></td><td><b>${esc(a.t)}</b></td><td>${TIPOS[a.tipo] || a.tipo}</td><td>${pct(a.ret)}</td><td>${pct(a.vol)}</td><td>${num(a.sharpe)}</td><td>${num(a.beta)}</td><td>${a.adv ? "US$ " + (a.adv / 1e6).toFixed(1) + " M" : "–"}</td></tr>`).join("")}</tbody>`;
+    $("#conteo").textContent = `${list.length} activos${list.length > 150 ? ", se muestran 150: afiná la búsqueda" : ""}. Se agregan a «${P().name}».`;
+  }
+
+  /* ---------- comparar carteras ---------- */
+  async function drawComparar() {
+    const box = $("#comp"), list = DB.list.filter(c => c.rows.some(r => INDEX.activos[r.t] && r.q > 0));
+    charts = charts.filter(c => !c.keep);
+    if (!list.length) { box.innerHTML = card("Todavía no hay qué comparar", "<p>Cargá montos en al menos una cartera.</p>"); return; }
+    const tickers = [...new Set(list.flatMap(c => c.rows.filter(r => INDEX.activos[r.t] && r.q > 0).map(r => r.t)).concat("SPY"))];
+    await Promise.all(tickers.map(serie));
+    const D = INDEX.fechas, last = D[D.length - 1], from = (Number(last.slice(0, 4)) - +$("#anios").value) + last.slice(4);
+    const al = PM.alignReturns(D, cache, tickers, from);
+    if (al.rows.length < 60) { box.innerHTML = card("Historia común insuficiente", "<p>Algún activo cotiza hace muy poco para compararlos en el mismo período.</p>"); return; }
+    const rf = INDEX.risk_free_rate || 0, bench = al.cols[tickers.indexOf("SPY")];
+    const res = list.map(c => {
+      const tot = total(c), w = tickers.map(t => { const r = c.rows.find(r => r.t === t); return r && tot ? value(r) / tot : 0; });
+      const bt = PM.backtest(al.rows, al.dates, w, "q", rf), k = w.indexOf(Math.max(...w));
+      return { name: c.name, tot, bt, m: PM.metrics(bt.rets, rf, bench), top: `${tickers[k]} ${pct(w[k], 0)}` };
+    });
+    const series = res.slice(0, 5).map((r, i) => ({ name: r.name, c: `--k${i + 1}`, v: r.bt.eq }));
+    series.push({ name: "SPY", c: "--otros", v: PM.backtest(al.rows, al.dates, tickers.map(t => (t === "SPY" ? 1 : 0)), "n").eq });
+    const before = charts.length, html = lines(series, al.dates, v => v.toFixed(2)); charts.slice(before).forEach(c => { c.keep = true; });
+    const filas = [["Valor", r => usd(r.tot)], ["Posición más grande", r => r.top], ["CAGR", r => pct(r.m.cagr)], ["Volatilidad", r => pct(r.m.vol)], ["Sharpe", r => num(r.m.sharpe)], ["Peor caída", r => pct(r.m.mdd)], ["Beta vs SPY", r => num(r.m.beta)], ["CVaR 95% diario", r => pct(r.m.cvar95)]];
+    box.innerHTML = card("Tus carteras lado a lado", table(["", ...res.map(r => esc(r.name))], filas.map(([l, f]) => [l, ...res.map(r => esc(f(r)))])), `Mismo período para todas: ${al.dates[0]} a ${al.dates[al.dates.length - 1]}, con los pesos de hoy.`) +
+      card("Crecimiento de 1 dólar", html, res.length > 5 ? "El gráfico muestra las primeras 5." : "");
+  }
+
+  function vista(v) {
+    document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-current", b.dataset.view === v));
+    ["cartera", "explorar", "comparar"].forEach(k => { $("#v-" + k).hidden = k !== v; });
+    if (v === "explorar") drawExplorar();
+    if (v === "comparar") drawComparar();
   }
 
   /* ---------- eventos ---------- */
@@ -293,23 +433,100 @@
     line.setAttribute("x1", x); line.setAttribute("x2", x); line.setAttribute("visibility", "visible");
     show(e, [c.labels[i], ...c.series.map(s => `${s.name}: ${c.fmt(s.v[i])}`)].join("\n"));
   });
-  $("#tabs").addEventListener("click", e => { if (e.target.tagName === "BUTTON") { tab = e.target.textContent; render(); } });
-  const go = async () => {
-    const b = $("#run"); b.disabled = true; b.textContent = "Calculando…";
-    await new Promise(r => setTimeout(r, 30));
-    try { await analizar(); }
-    catch (e) { console.error(e); $("#avisos").innerHTML = `<p class="aviso">${esc(e.message)}</p>`; $("#out").innerHTML = ""; $("#tabs").hidden = true; }
-    b.disabled = false; b.textContent = "Analizar";
-  };
-  $("#run").addEventListener("click", go);
+
+  function eventos() {
+    $("#tabs").addEventListener("click", e => { if (e.target.tagName === "BUTTON") { tab = e.target.textContent; render(); } });
+    document.querySelectorAll("[data-view]").forEach(b => b.addEventListener("click", () => vista(b.dataset.view)));
+    $("#lista").addEventListener("click", e => { const b = e.target.closest(".pitem"); if (b) abrir(b.dataset.id); });
+    $("#nueva").addEventListener("click", () => { const c = nueva("Cartera " + (DB.list.length + 1)); DB.list.push(c); abrir(c.id); $("#nombre").select(); });
+    $("#duplicar").addEventListener("click", () => { const c = nueva(P().name + " (copia)", P().rows.map(r => ({ ...r }))); c.views = P().views; DB.list.push(c); abrir(c.id); });
+    $("#borrar").addEventListener("click", () => {
+      const b = $("#borrar");
+      if (b.dataset.ok !== "1") { b.dataset.ok = "1"; b.textContent = "Confirmar borrado"; setTimeout(() => { b.dataset.ok = ""; b.textContent = "Borrar"; }, 3000); return; }
+      b.dataset.ok = ""; b.textContent = "Borrar";
+      DB.list = DB.list.filter(c => c.id !== DB.active); if (!DB.list.length) DB.list.push(nueva("Mi cartera")); abrir(DB.list[0].id);
+    });
+    $("#nombre").addEventListener("change", e => { P().name = e.target.value.trim() || "Sin nombre"; guardar(); drawSide(); });
+    const add = async () => {
+      const t = $("#ticker").value.trim().toUpperCase(); if (!t) return;
+      if (!INDEX.activos[ALIAS[t] || t]) return toast(`${t} no está en la base. Sumalo en data/tickers_extra.txt.`);
+      if (!(await agregar([t]))) toast(`${t} ya está en la cartera.`);
+      $("#ticker").value = ""; $("#ticker").focus();
+    };
+    $("#agregar").addEventListener("submit", e => { e.preventDefault(); add(); });
+    $("#filas").addEventListener("change", e => {
+      const tr = e.target.closest("tr"); if (!tr) return; const r = P().rows[+tr.dataset.i];
+      if (e.target.matches(".q")) r.q = Math.max(0, +e.target.value || 0);
+      if (e.target.matches(".u")) { const v = value(r), px = lastPrice(r.t); r.u = e.target.value; if (px && v) r.q = +(r.u === "sh" ? v / px : v).toFixed(r.u === "sh" ? 4 : 2); cambio(); return; }
+      // sin redibujar al instante, para no perder el foco al pasar al campo siguiente
+      cambio(false);
+      const c = P(), tot = total(c);
+      document.querySelectorAll("#filas tr").forEach(row => { const x = c.rows[+row.dataset.i], v = INDEX.activos[x.t] ? value(x) : 0; row.querySelector(".peso").textContent = tot && v ? pct(v / tot) : "–"; });
+      $("#total").textContent = tot ? usd(tot) : "Sin montos cargados"; drawStrip();
+    });
+    $("#filas").addEventListener("click", e => {
+      const tr = e.target.closest("tr"); if (!tr) return; const i = +tr.dataset.i;
+      if (e.target.matches(".del")) { P().rows.splice(i, 1); cambio(); }
+      if (e.target.matches(".lock")) { const r = P().rows[i]; if (!r.fixed && !r.q) return toast("Para fijarla primero cargá un monto."); r.fixed = !r.fixed; cambio(); }
+    });
+    $("#pegar-ok").addEventListener("click", async () => {
+      const { positions, bad } = PM.parsePortfolio($("#pegar").value);
+      for (const p of positions) {
+        const t = ALIAS[p.t] || p.t; await agregar([t]);
+        const r = P().rows.find(r => r.t === t);
+        if (p.amt != null && !p.pct) { r.q = p.amt; r.u = "usd"; }
+        if (p.fixed) r.fixed = true;
+      }
+      $("#pegar").value = ""; cambio();
+      toast(`${positions.length} líneas cargadas` + (bad.length ? `. No entendí: ${bad.join(", ")}` : positions.some(p => p.pct) ? ". Los porcentajes no se cargan: usá montos." : "."));
+    });
+    ["anios", "tope", "erp", "whist", "estrategia"].forEach(id => $("#" + id).addEventListener("change", () => cambio(false)));
+    $("#vistas").addEventListener("change", e => { P().views = e.target.value; cambio(false); });
+    $("#aplicar").addEventListener("click", () => {
+      if (!R) return;
+      const base = R.total || 100000;
+      const rows = R.tickers.map((t, i) => ({ t, q: Math.round(R.prop.w[i] * base), u: "usd", fixed: false })).filter(r => r.q > 0);
+      const c = nueva(`${P().name} (propuesta)`, rows), cash = R.prop.cash;
+      DB.list.push(c); abrir(c.id);
+      toast("Propuesta guardada como cartera nueva" + (cash > .001 ? `. Quedan ${pct(cash)} en caja, fuera de la lista.` : "."));
+    });
+    $("#imprimir").addEventListener("click", () => window.print());
+    $("#exportar").addEventListener("click", () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(DB, null, 1)], { type: "application/json" }));
+      a.download = "carteras.json"; a.click(); URL.revokeObjectURL(a.href);
+    });
+    $("#importar").addEventListener("change", async e => {
+      const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+      try {
+        const list = validar(JSON.parse(await f.text())); if (!list.length) throw new Error();
+        list.forEach(c => { if (DB.list.some(x => x.id === c.id)) c.id = uid(); DB.list.push(c); });
+        toast(`${list.length} carteras importadas.`); abrir(list[0].id);
+      } catch (err) { toast("Ese archivo no es un respaldo de carteras."); }
+    });
+    $("#q").addEventListener("input", drawExplorar);
+    $("#ftipo").addEventListener("change", drawExplorar);
+    $("#uni").addEventListener("click", async e => {
+      const th = e.target.closest("th[data-col]");
+      if (th) { orden = { col: th.dataset.col, dir: orden.col === th.dataset.col ? -orden.dir : -1 }; return drawExplorar(); }
+      const b = e.target.closest(".add"); if (b) { await agregar([b.dataset.t]); drawExplorar(); }
+    });
+    $("#top20").addEventListener("click", async () => {
+      const top = [...drawExplorar.list].filter(a => a.sharpe != null && a.n >= 750).sort((a, b) => b.sharpe - a.sharpe).slice(0, 20).map(a => a.t);
+      toast(`${await agregar(top)} activos agregados a «${P().name}».`); drawExplorar();
+    });
+  }
+
   $("#estrategia").innerHTML = Object.entries(STRATS).map(([k, v]) => `<option value="${k}"${k === "p12" ? " selected" : ""}>${v}</option>`).join("");
-  $("#pf").value = store.get("pf") || "";
-  $("#vistas").value = store.get("vistas") || "";
   (async () => {
     try {
       INDEX = await getJSON("data/index.json");
       [AR, HOLD] = await Promise.all([getJSON("data/argentina.json", true), getJSON("data/holdings.json", true)]);
-      $("#meta").textContent = `${Object.keys(INDEX.activos).length} activos · precios al ${INDEX.fechas[INDEX.fechas.length - 1]} · T-Bill 3m ${pct(INDEX.risk_free_rate, 2)} (${INDEX.risk_free_fecha})` + (INDEX.tasa_10y ? ` · UST 10Y ${pct(INDEX.tasa_10y, 2)}` : "");
-    } catch (e) { $("#meta").textContent = "No pude cargar los datos: " + e.message; $("#run").disabled = true; }
+    } catch (e) { $("#meta").textContent = "No pude cargar los datos: " + e.message; return; }
+    const last = INDEX.fechas[INDEX.fechas.length - 1];
+    $("#meta").innerHTML = `<span>Precios al <b>${last}</b></span><span>T-Bill 3m <b>${pct(INDEX.risk_free_rate, 2)}</b></span>` + (INDEX.tasa_10y ? `<span>UST 10Y <b>${pct(INDEX.tasa_10y, 2)}</b></span>` : "");
+    if ((Date.now() - Date.parse(last)) / 864e5 > 10) $("#meta").innerHTML += `<span class="viejo">Datos atrasados: revisá el workflow en GitHub</span>`;
+    $("#tickers").innerHTML = Object.keys(INDEX.activos).sort().map(t => `<option value="${esc(t)}">`).join("");
+    eventos(); abrir(DB.active);
   })();
 })();
