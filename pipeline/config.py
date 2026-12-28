@@ -48,3 +48,19 @@ UNIVERSO_BONOS_ETF = [
     "AGG",   # Aggregate bond (broad market)
     "TIP",   # TIPS (inflation-protected)
 ]
+
+# --- Tickers que SIEMPRE se descargan, aunque no entren en el filtro de liquidez ---
+TICKERS_FIJOS_ACCIONES = ["YPF", "PAM", "LOMA", "GGAL", "BMA", "MELI"]
+TICKERS_FIJOS_ETFS = [
+    "SPY", "IOO", "IAI", "XLC", "JETS", "EBIZ", "EMQQ", "XLP", "VGSH",
+    "IWM", "IWD", "IWF", "MTUM",          # factores
+] + UNIVERSO_BONOS_ETF
+# Para sumar tickers sin tocar código: uno por línea en data/tickers_extra.txt
+TICKERS_EXTRA_TXT = DATA_DIR / "tickers_extra.txt"
+
+# --- Capa argentina ---
+CEDEARS_A_MEDIR = ["YPFD", "PAMP", "LOMA", "GGAL", "BMA", "MELI", "AMZN", "MU", "AVGO", "MPWR", "AXON", "FSLR",
+                   "AAPL", "MSFT", "NVDA", "GOOGL", "META", "TSLA", "KO", "SPY", "QQQ", "XLP", "XLC"]
+
+# --- Salida para la web ---
+WEB_DATA_DIR = ROOT_DIR / "dashboard" / "data"

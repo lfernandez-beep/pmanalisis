@@ -1,0 +1,292 @@
+/* Motor cuantitativo del Portfolio Lab. Funciones puras: corren en el navegador y en Node (tests). */
+(function (g) {
+  "use strict";
+  const DAYS = 252;
+  const sum = a => a.reduce((s, x) => s + x, 0);
+  const mean = a => sum(a) / a.length;
+  const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+  const matVec = (M, v) => M.map(r => dot(r, v));
+  const std = a => { const m = mean(a); return Math.sqrt(sum(a.map(x => (x - m) ** 2)) / (a.length - 1)); };
+  const quantile = (a, q) => {
+    const s = [...a].sort((x, y) => x - y), p = (s.length - 1) * q, lo = Math.floor(p), hi = Math.ceil(p);
+    return s[lo] + (s[hi] - s[lo]) * (p - lo);
+  };
+
+  /* series: {ticker: {s: indice_inicio, v: [precios|null]}} -> retornos simples sobre fechas comunes.
+     Los huecos puntuales se rellenan con el último precio; antes del primer dato no se inventa nada. */
+  function alignReturns(dates, series, tickers, from, to) {
+    const full = tickers.map(t => {
+      const out = new Array(dates.length).fill(null);
+      const { s, v } = series[t];
+      let last = null, lastReal = -1;
+      for (let i = 0; i < v.length; i++) if (v[i] != null) lastReal = i;
+      for (let i = 0; i <= lastReal; i++) { if (v[i] != null) last = v[i]; out[s + i] = last; }
+      return out;
+    });
+    const rows = [], rdates = [];
+    for (let i = 1; i < dates.length; i++) {
+      if ((from && dates[i] <= from) || (to && dates[i] > to)) continue;
+      if (full.every(c => c[i] != null && c[i - 1] != null)) {
+        rows.push(full.map(c => c[i] / c[i - 1] - 1));
+        rdates.push(dates[i]);
+      }
+    }
+    return { dates: rdates, rows, cols: tickers.map((_, j) => rows.map(r => r[j])) };
+  }
+
+  /* Covarianza anualizada con shrinkage hacia correlación constante. */
+  function covariance(cols, shrink = 0.2) {
+    const n = cols.length, T = cols[0].length;
+    const mu = cols.map(mean), sd = cols.map(std);
+    const S = cols.map((a, i) => cols.map((b, j) => {
+      let s = 0; for (let t = 0; t < T; t++) s += (a[t] - mu[i]) * (b[t] - mu[j]);
+      return s / (T - 1);
+    }));
+    let rsum = 0, k = 0;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { rsum += S[i][j] / (sd[i] * sd[j] || 1); k++; }
+    const rbar = k ? rsum / k : 0;
+    return S.map((r, i) => r.map((x, j) => DAYS * (i === j ? x : (1 - shrink) * x + shrink * rbar * sd[i] * sd[j])));
+  }
+  const correlation = cov => cov.map((r, i) => r.map((x, j) => x / Math.sqrt(cov[i][i] * cov[j][j] || 1)));
+  const portVol = (w, cov) => Math.sqrt(Math.max(0, dot(w, matVec(cov, w))));
+  function riskContrib(w, cov) {
+    const m = matVec(cov, w), v = dot(w, m);
+    return w.map((x, i) => (v > 0 ? x * m[i] / v : 0));
+  }
+
+  function metrics(r, rf = 0, bench = null) {
+    const n = r.length;
+    let eq = 1, peak = 1, mdd = 0;
+    for (const x of r) { eq *= 1 + x; peak = Math.max(peak, eq); mdd = Math.min(mdd, eq / peak - 1); }
+    const cagr = Math.pow(eq, DAYS / n) - 1, vol = std(r) * Math.sqrt(DAYS), ex = mean(r) * DAYS - rf;
+    const down = Math.sqrt(mean(r.map(x => Math.min(0, x - rf / DAYS) ** 2))) * Math.sqrt(DAYS);
+    const var95 = quantile(r, 0.05), tail = r.filter(x => x <= var95);
+    const out = {
+      n, total: eq - 1, cagr, vol, sharpe: vol ? ex / vol : null, sortino: down ? ex / down : null,
+      mdd, calmar: mdd ? cagr / -mdd : null, var95, cvar95: tail.length ? mean(tail) : var95, beta: null, alpha: null, r2: null, te: null
+    };
+    if (bench) {
+      const mb = mean(bench), mr = mean(r);
+      let c = 0, vb = 0; for (let i = 0; i < n; i++) { c += (r[i] - mr) * (bench[i] - mb); vb += (bench[i] - mb) ** 2; }
+      if (vb > 0) {
+        out.beta = c / vb;
+        out.alpha = mr * DAYS - (rf + out.beta * (mb * DAYS - rf));
+        const corr = c / (n - 1) / (std(r) * std(bench) || 1);
+        out.r2 = corr * corr;
+        out.te = std(r.map((x, i) => x - bench[i])) * Math.sqrt(DAYS);
+      }
+    }
+    return out;
+  }
+
+  /* Retorno esperado: prior CAPM (rf + beta*ERP) mezclado con la media histórica (peso wHist). */
+  function expectedReturns(cols, bench, rf, erp = 0.05, wHist = 0.25) {
+    const mb = mean(bench), vb = sum(bench.map(x => (x - mb) ** 2));
+    return cols.map(c => {
+      const mc = mean(c); let cv = 0; for (let i = 0; i < c.length; i++) cv += (c[i] - mc) * (bench[i] - mb);
+      return (1 - wHist) * (rf + (cv / vb) * erp) + wHist * mc * DAYS;
+    });
+  }
+
+  /* Proyección sobre {lo<=w<=hi, suma(w)=total} por bisección. */
+  function project(v, lo, hi, total) {
+    let a = Math.min(...v.map((x, i) => x - hi[i])), b = Math.max(...v.map((x, i) => x - lo[i]));
+    const clip = t => v.map((x, i) => Math.min(hi[i], Math.max(lo[i], x - t)));
+    for (let k = 0; k < 100; k++) { const m = (a + b) / 2; if (sum(clip(m)) > total) a = m; else b = m; }
+    return clip((a + b) / 2);
+  }
+
+  /* Límites: fixed = {indice: peso}. El tope por activo se relaja si no alcanza para sumar 100%. */
+  function bounds(n, maxW = 1, fixed = {}, uncapped = []) {
+    const fx = sum(Object.values(fixed)), free = n - Object.keys(fixed).length, total = 1;
+    if (fx > 1 + 1e-9) throw new Error("Las posiciones fijas suman más de 100%.");
+    if (free === 0 && Math.abs(fx - 1) > 1e-6) throw new Error("No quedan activos libres para completar la cartera.");
+    const cap = free ? Math.max(maxW, (1 - fx) / free) : maxW;
+    const lo = new Array(n).fill(0), hi = new Array(n).fill(cap);
+    for (const i of uncapped) hi[i] = 1;
+    for (const [i, w] of Object.entries(fixed)) lo[i] = hi[i] = w;
+    return { lo, hi, total };
+  }
+
+  /* max mu'w - gamma/2 w'Σw, long-only con límites (gradiente proyectado acelerado). */
+  function solveMV(cov, mu, gamma, bd, w0) {
+    const n = cov.length;
+    const L = gamma * Math.max(...cov.map(r => sum(r.map(Math.abs)))) || 1;
+    let w = project(w0 || new Array(n).fill(1 / n), bd.lo, bd.hi, bd.total), y = w.slice(), t = 1;
+    for (let it = 0; it < 4000; it++) {
+      const gr = matVec(cov, y).map((x, i) => gamma * x - mu[i]);
+      const next = project(y.map((x, i) => x - gr[i] / L), bd.lo, bd.hi, bd.total);
+      let diff = 0; for (let i = 0; i < n; i++) diff = Math.max(diff, Math.abs(next[i] - w[i]));
+      const restart = dot(gr, next.map((x, i) => x - w[i])) > 0;
+      const tn = restart ? 1 : (1 + Math.sqrt(1 + 4 * t * t)) / 2;
+      y = next.map((x, i) => x + (restart ? 0 : (t - 1) / tn) * (x - w[i]));
+      w = next; t = tn;
+      if (diff < 1e-8 && it > 20) break;
+    }
+    return w;
+  }
+
+  function frontier(cov, mu, bd, points = 90) {
+    const zero = mu.map(() => 0), out = [];
+    let w = solveMV(cov, zero, 1, bd);
+    out.push(w);
+    for (let k = 0; k < points; k++) {
+      const gamma = Math.pow(10, 3 - 4.5 * k / (points - 1));
+      w = solveMV(cov, mu, gamma, bd, w);
+      out.push(w);
+    }
+    return out.map(x => ({ w: x, vol: portVol(x, cov), ret: dot(x, mu) }));
+  }
+  const maxSharpe = (front, rf) => front.reduce((b, p) => ((p.ret - rf) / p.vol > (b.ret - rf) / b.vol ? p : b));
+
+  /* Mejor cartera con volatilidad <= objetivo (bisección sobre la aversión al riesgo).
+     Si ni la de mínima varianza alcanza, se agrega caja (T-Bill). */
+  function targetVol(cov, mu, bd, target, rf) {
+    const mv = solveMV(cov, mu.map(() => 0), 1, bd), mvVol = portVol(mv, cov);
+    if (mvVol > target + 1e-6) {
+      const k = target / mvVol;
+      return { w: mv.map(x => x * k), cash: 1 - k, vol: target, ret: k * dot(mv, mu) + (1 - k) * rf };
+    }
+    let lo = -3, hi = 4, best = mv, w = mv;   // log10(gamma): más gamma = menos riesgo
+    for (let k = 0; k < 40 && hi - lo > 1e-4; k++) {
+      const m = (lo + hi) / 2;
+      w = solveMV(cov, mu, Math.pow(10, m), bd, w);
+      if (portVol(w, cov) <= target) { hi = m; if (dot(w, mu) > dot(best, mu)) best = w; } else lo = m;
+    }
+    return { w: best, cash: 0, vol: portVol(best, cov), ret: dot(best, mu) };
+  }
+
+  /* Paridad de riesgo (ERC) por descenso coordinado. */
+  function riskParity(cov) {
+    const n = cov.length, b = 1 / n;
+    let x = cov.map((r, i) => 1 / Math.sqrt(r[i]));
+    for (let it = 0; it < 500; it++) for (let i = 0; i < n; i++) {
+      const c = dot(cov[i], x) - cov[i][i] * x[i];
+      x[i] = (-c + Math.sqrt(c * c + 4 * cov[i][i] * b)) / (2 * cov[i][i]);
+    }
+    const s = sum(x); return x.map(v => v / s);
+  }
+
+  /* HRP (López de Prado), linkage simple + bisección recursiva. */
+  function hrp(cov) {
+    const n = cov.length, C = correlation(cov);
+    const D = C.map(r => r.map(c => Math.sqrt(Math.max(0, 0.5 * (1 - c)))));
+    let cl = cov.map((_, i) => [i]);
+    while (cl.length > 1) {
+      let best = [0, 1], bd = Infinity;
+      for (let i = 0; i < cl.length; i++) for (let j = i + 1; j < cl.length; j++) {
+        let d = Infinity; for (const a of cl[i]) for (const b of cl[j]) d = Math.min(d, D[a][b]);
+        if (d < bd) { bd = d; best = [i, j]; }
+      }
+      const [i, j] = best, m = cl[i].concat(cl[j]);
+      cl = cl.filter((_, k) => k !== i && k !== j); cl.push(m);
+    }
+    const w = new Array(n).fill(1);
+    const cvar = it => {
+      const iv = it.map(i => 1 / cov[i][i]), s = sum(iv), p = iv.map(v => v / s);
+      let v = 0; it.forEach((a, x) => it.forEach((b, y) => { v += p[x] * p[y] * cov[a][b]; })); return v;
+    };
+    const split = it => {
+      if (it.length < 2) return;
+      const h = it.length >> 1, l = it.slice(0, h), r = it.slice(h), vl = cvar(l), vr = cvar(r), a = 1 - vl / (vl + vr);
+      l.forEach(i => { w[i] *= a; }); r.forEach(i => { w[i] *= 1 - a; });
+      split(l); split(r);
+    };
+    split(cl[0]);
+    return w;
+  }
+
+  function inverse(M) {
+    const n = M.length, A = M.map((r, i) => r.concat(M.map((_, j) => (i === j ? 1 : 0))));
+    for (let c = 0; c < n; c++) {
+      let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+      if (Math.abs(A[p][c]) < 1e-14) throw new Error("Matriz singular (¿activos duplicados?).");
+      [A[c], A[p]] = [A[p], A[c]];
+      const d = A[c][c]; A[c] = A[c].map(x => x / d);
+      for (let r = 0; r < n; r++) if (r !== c) { const f = A[r][c]; A[r] = A[r].map((x, k) => x - f * A[c][k]); }
+    }
+    return A.map(r => r.slice(n));
+  }
+
+  /* Black-Litterman con vistas absolutas [{i, q, conf}] (conf 0..1). prior = retornos de equilibrio. */
+  function blackLitterman(cov, prior, views, tau = 0.05) {
+    if (!views.length) return prior.slice();
+    const A = inverse(cov.map(r => r.map(x => x * tau))), b = matVec(A, prior);
+    for (const { i, q, conf } of views) {
+      const c = Math.min(0.99, Math.max(0.01, conf)), om = tau * cov[i][i] * (1 - c) / c;
+      A[i][i] += 1 / om; b[i] += q / om;
+    }
+    return matVec(inverse(A), b);
+  }
+
+  /* Backtest: rebalanceo "d" (diario), "m", "q", "y" o "n" (nunca). */
+  function backtest(rows, dates, w, rebal = "q", cashRate = 0) {
+    const cash = 1 - sum(w), tgt = w.concat(cash), eq = [], rets = [];
+    const period = d => rebal === "m" ? d.slice(0, 7) : rebal === "q" ? d.slice(0, 4) + Math.floor((+d.slice(5, 7) - 1) / 3)
+      : rebal === "y" ? d.slice(0, 4) : rebal === "d" ? d : "";
+    let h = tgt.slice(), v = 1;
+    rows.forEach((r, t) => {
+      if (t && period(dates[t]) !== period(dates[t - 1])) h = tgt.map(x => x * v);
+      h = h.map((x, i) => x * (1 + (i < r.length ? r[i] : cashRate / DAYS)));
+      const nv = sum(h); rets.push(nv / v - 1); v = nv; eq.push(v);
+    });
+    return { rets, eq };
+  }
+
+  function drawdownSeries(eq) { let p = 1; return eq.map(v => { p = Math.max(p, v); return v / p - 1; }); }
+
+  /* Monte Carlo por bootstrap de bloques de 21 días. Semilla fija: mismo input, mismo resultado. */
+  function monteCarlo(rets, years, paths = 2000, seed = 7, adjust = 0) {
+    let s = seed >>> 0;
+    const rnd = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const B = 21, months = Math.round(years * 12), byMonth = Array.from({ length: months + 1 }, () => []);
+    for (let p = 0; p < paths; p++) {
+      let v = 1; byMonth[0].push(1);
+      for (let m = 1; m <= months; m++) {
+        const st = Math.floor(rnd() * (rets.length - B));
+        for (let k = 0; k < B; k++) v *= 1 + rets[st + k] + adjust / DAYS;
+        byMonth[m].push(v);
+      }
+    }
+    const end = byMonth[months];
+    return {
+      bands: [0.05, 0.25, 0.5, 0.75, 0.95].map(q => byMonth.map(a => quantile(a, q))),
+      pLoss: end.filter(x => x < 1).length / paths
+    };
+  }
+
+  /* OLS con intercepto: y ~ X (X = lista de columnas). */
+  function regress(y, X) {
+    const Z = [y.map(() => 1), ...X], XtX = Z.map(a => Z.map(b => dot(a, b))), beta = matVec(inverse(XtX), Z.map(a => dot(a, y)));
+    const fit = y.map((_, t) => sum(Z.map((c, j) => c[t] * beta[j]))), m = mean(y);
+    const r2 = 1 - sum(y.map((v, t) => (v - fit[t]) ** 2)) / sum(y.map(v => (v - m) ** 2));
+    return { alpha: beta[0] * DAYS, betas: beta.slice(1), r2 };
+  }
+
+  /* "YPF 26000", "AMZN 25%", "MU", "AVGO 2000 fijo" */
+  function parsePortfolio(text) {
+    const out = [], bad = [];
+    for (const raw of text.split(/\n|;/)) {
+      const line = raw.trim(); if (!line) continue;
+      const m = line.match(/^([A-Za-z][A-Za-z0-9.\-]*)\s*[,:\s]?\s*(?:U?S?\$)?\s*([\d.,]+\s*[kKmM%]?)?\s*(fijo|fija|!)?$/i);
+      if (!m) { bad.push(line); continue; }
+      let amt = null, pct = false;
+      if (m[2]) {
+        let s = m[2].replace(/\s/g, ""), mult = 1;
+        if (/%$/.test(s)) { pct = true; s = s.slice(0, -1); }
+        if (/k$/i.test(s)) { mult = 1e3; s = s.slice(0, -1); }
+        if (/m$/i.test(s)) { mult = 1e6; s = s.slice(0, -1); }
+        // 26.000 / 26,000 = miles; 12,5 / 12.5 = decimal
+        s = /^\d{1,3}([.,]\d{3})+$/.test(s) && !mult.toString().startsWith("1000") ? s.replace(/[.,]/g, "") : s.replace(",", ".");
+        amt = Number(s) * mult; if (!isFinite(amt)) { bad.push(line); continue; }
+      }
+      const t = m[1].toUpperCase(), prev = out.find(p => p.t === t);
+      if (prev) { if (amt != null) prev.amt = (prev.amt || 0) + amt; } else out.push({ t, amt, pct, fixed: !!m[3] });
+    }
+    return { positions: out, bad };
+  }
+
+  const api = { DAYS, sum, mean, std, dot, quantile, alignReturns, covariance, correlation, portVol, riskContrib, metrics, expectedReturns,
+    project, bounds, solveMV, frontier, maxSharpe, targetVol, riskParity, hrp, inverse, blackLitterman, backtest, drawdownSeries, monteCarlo, regress, parsePortfolio };
+  if (typeof module !== "undefined") module.exports = api; else g.PM = api;
+})(this);
