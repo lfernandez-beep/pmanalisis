@@ -15,7 +15,7 @@ import pandas as pd
 
 from config import (
     PRICES_PARQUET, VOLUME_PARQUET, UNIVERSE_CSV, TICKERS_FIJOS_ACCIONES,
-    TICKERS_FIJOS_ETFS, TICKERS_EXTRA_TXT,
+    TICKERS_FIJOS_ETFS, TICKERS_EXTRA_TXT, ETFS_AMPLIADOS_TXT,
 )
 
 logger = logging.getLogger(__name__)
@@ -25,8 +25,10 @@ MARGEN_DIAS = 15
 def lista_tickers() -> list[str]:
     tickers = pd.read_csv(UNIVERSE_CSV)["ticker"].tolist()
     tickers += TICKERS_FIJOS_ACCIONES + TICKERS_FIJOS_ETFS
-    if TICKERS_EXTRA_TXT.exists():
-        for linea in TICKERS_EXTRA_TXT.read_text().splitlines():
+    for archivo in (ETFS_AMPLIADOS_TXT, TICKERS_EXTRA_TXT):
+        if not archivo.exists():
+            continue
+        for linea in archivo.read_text().splitlines():
             t = linea.split("#")[0].strip().upper()
             if t:
                 tickers.append(t)
@@ -106,8 +108,9 @@ def main(completo: bool = False):
             volumen = hacer_upsert(volumen, v_new[p_new.columns])
 
     precios, volumen = solo_ruedas_cerradas(precios), solo_ruedas_cerradas(volumen)
-    precios.to_parquet(PRICES_PARQUET)
-    volumen.to_parquet(VOLUME_PARQUET)
+    # float32: 7 cifras alcanzan y el archivo pesa la mitad (GitHub rechaza más de 100 MB)
+    precios.astype("float32").to_parquet(PRICES_PARQUET, compression="zstd")
+    volumen.astype("float32").to_parquet(VOLUME_PARQUET, compression="zstd")
     logger.info(f"Base: {precios.shape[0]} fechas x {precios.shape[1]} tickers, hasta {precios.index.max().date()}")
 
 
