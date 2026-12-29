@@ -31,7 +31,7 @@
   <section id="v-cartera">
     <div class="titulo">
       <input id="nombre" aria-label="Nombre de la cartera">
-      <div class="acciones"><button id="duplicar">Duplicar</button><button id="borrar">Borrar</button><button id="imprimir">Exportar PDF</button></div>
+      <div class="acciones"><button id="duplicar">Duplicar</button><button id="borrar">Borrar</button><button id="csv">CSV</button><button id="imprimir" class="primario">Descargar informe</button></div>
     </div>
     <div id="total"></div>
     <div id="franjas"></div>
@@ -53,16 +53,18 @@
     <div class="panel completar">
       <div><h2>Completar cartera</h2><p class="nota">Solo sugiere activos que suban el retorno y bajen la volatilidad a la vez.</p></div>
       <label>Sumar hasta<select id="c-n"><option>3</option><option selected>5</option><option>8</option><option>10</option></select></label>
-      <label>Buscar entre<select id="c-tipo"><option value="">ETF y acciones</option><option value="etf">Solo ETF y bonos</option><option value="equity">Solo acciones</option></select></label>
-      <label>Liquidez mínima diaria<select id="c-adv"><option value="5">US$ 5 M</option><option value="20" selected>US$ 20 M</option><option value="100">US$ 100 M</option></select></label>
+      <label>Buscar entre<select id="c-tipo"><option value="mix" selected>Al menos la mitad ETF</option><option value="">Lo mejor, sea lo que sea</option><option value="etf">Solo ETF y bonos</option><option value="equity">Solo acciones</option></select></label>
+      <label title="Para ETF se exige una décima parte: su liquidez real es la de lo que tienen adentro">Liquidez mínima (acciones)<select id="c-adv"><option value="5">US$ 5 M</option><option value="20" selected>US$ 20 M</option><option value="100">US$ 100 M</option></select></label>
       <button id="completar" class="primario">Buscar activos faltantes</button>
       <div id="sugerencias"></div>
     </div>
 
     <div class="panel ajustes">
       <label class="ancho">Qué optimizar<select id="estrategia"></select></label>
-      <label>Historia<select id="anios"><option value="3">3 años</option><option value="5" selected>5 años</option><option value="12">Toda</option></select></label>
+      <label>Historia<select id="anios"><option value="3">3 años</option><option value="5" selected>5 años</option><option value="12">Toda</option><option value="x">Entre fechas</option></select></label>
       <label>Tope por activo (%)<input id="tope" type="number" value="20" min="1" max="100"></label>
+      <div class="ancho grid" id="rango" hidden><label>Desde<input id="desde" type="date"></label><label>Hasta<input id="hasta" type="date"></label></div>
+      <label class="ancho">Comparar contra<input id="bm" list="tickers" value="SPY" autocomplete="off"></label>
       <details><summary>Supuestos y vistas propias</summary>
         <div class="grid">
           <label>Prima de mercado (%)<input id="erp" type="number" value="5" step="0.5"></label>
@@ -98,6 +100,7 @@
 
   <section id="v-comparar" hidden><h1>Comparar carteras</h1><div id="comp"></div></section>
 </main>
+<div id="informe"></div>
 <div id="tip" hidden></div><div id="toast" role="status" hidden></div>
 <script src="core.js"></script><script src="app.js"></script>
 </body>

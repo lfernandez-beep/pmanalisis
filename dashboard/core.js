@@ -235,24 +235,88 @@
 
   function drawdownSeries(eq) { let p = 1; return eq.map(v => { p = Math.max(p, v); return v / p - 1; }); }
 
-  /* Monte Carlo por bootstrap de bloques de 21 días. Semilla fija: mismo input, mismo resultado. */
-  function monteCarlo(rets, years, paths = 2000, seed = 7, adjust = 0) {
+  /* Monte Carlo por bootstrap de bloques de 21 días. Semilla fija: mismo input, mismo resultado.
+     flow = {start, monthly (aporte; negativo = retiro), goal} */
+  function monteCarlo(rets, years, paths = 2000, seed = 7, adjust = 0, flow = {}) {
     let s = seed >>> 0;
     const rnd = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-    const B = 21, months = Math.round(years * 12), byMonth = Array.from({ length: months + 1 }, () => []);
+    const B = 21, months = Math.round(years * 12), start = flow.start == null ? 1 : flow.start, monthly = flow.monthly || 0;
+    const byMonth = Array.from({ length: months + 1 }, () => []);
+    let ruin = 0;
     for (let p = 0; p < paths; p++) {
-      let v = 1; byMonth[0].push(1);
+      let v = start, broke = false; byMonth[0].push(v);
       for (let m = 1; m <= months; m++) {
         const st = Math.floor(rnd() * (rets.length - B));
         for (let k = 0; k < B; k++) v *= 1 + rets[st + k] + adjust / DAYS;
+        v += monthly; if (v <= 0) { v = 0; broke = true; }
         byMonth[m].push(v);
       }
+      if (broke) ruin++;
     }
-    const end = byMonth[months];
+    const end = byMonth[months], invested = start + Math.max(0, monthly) * months + Math.min(0, monthly) * months;
     return {
       bands: [0.05, 0.25, 0.5, 0.75, 0.95].map(q => byMonth.map(a => quantile(a, q))),
-      pLoss: end.filter(x => x < 1).length / paths
+      pLoss: end.filter(x => x < invested).length / paths, pRuin: ruin / paths,
+      pGoal: flow.goal ? end.filter(x => x >= flow.goal).length / paths : null
     };
+  }
+
+  /* Retornos compuestos por año y por mes. */
+  function calendar(rets, dates) {
+    const years = {}, months = {};
+    rets.forEach((r, i) => {
+      const y = dates[i].slice(0, 4), m = +dates[i].slice(5, 7) - 1;
+      months[y] = months[y] || new Array(12).fill(null);
+      months[y][m] = (1 + (months[y][m] || 0)) * (1 + r) - 1;
+      years[y] = (1 + (years[y] || 0)) * (1 + r) - 1;
+    });
+    return { years, months };
+  }
+
+  /* Las peores caídas: desde el máximo, piso y fecha de recuperación (null si sigue abierta). */
+  function drawdowns(rets, dates, top = 5) {
+    const out = []; let v = 1, peak = 1, peakDate = dates[0], cur = null;
+    rets.forEach((r, i) => {
+      v *= 1 + r;
+      if (v >= peak) { if (cur) { cur.end = dates[i]; out.push(cur); cur = null; } peak = v; peakDate = dates[i]; return; }
+      const d = v / peak - 1;
+      if (!cur) cur = { start: peakDate, trough: dates[i], depth: d, end: null };
+      if (d < cur.depth) { cur.depth = d; cur.trough = dates[i]; }
+    });
+    if (cur) out.push(cur);
+    return out.sort((a, b) => a.depth - b.depth).slice(0, top);
+  }
+
+  function rolling(rets, window = DAYS) {
+    const out = []; let acc = 0; const lg = rets.map(r => Math.log1p(r));
+    for (let i = 0; i < lg.length; i++) { acc += lg[i]; if (i >= window) acc -= lg[i - window]; if (i >= window - 1) out.push(Math.expm1(acc * DAYS / window)); }
+    return out;
+  }
+
+  /* Modelos tácticos, se revisan el primer día de cada mes solo con datos previos.
+     kind: "mom" (los N con mejor último año) | "dual" (idem, y solo si le ganan a la tasa) | "sma" (sobre su media de 10 meses) */
+  function tactical(rows, dates, kind, N = 3, rf = 0) {
+    const n = rows[0].length, idx = [new Array(n).fill(1)], ends = [];
+    rows.forEach(r => idx.push(idx[idx.length - 1].map((v, j) => v * (1 + r[j]))));
+    const signal = t => { // con precios hasta t (idx[t])
+      const w = new Array(n).fill(0);
+      if (kind === "sma") {
+        const last = ends.filter(e => e <= t).slice(-10);
+        for (let j = 0; j < n; j++) if (idx[t][j] > sum(last.map(e => idx[e][j])) / last.length) w[j] = 1 / n;
+      } else {
+        const mom = idx[t].map((v, j) => v / idx[t - DAYS][j] - 1), top = [...mom.keys()].sort((a, b) => mom[b] - mom[a]).slice(0, Math.min(N, n));
+        top.forEach(j => { if (kind === "mom" || mom[j] > rf) w[j] = 1 / top.length; });
+      }
+      return w;
+    };
+    for (let t = 1; t < rows.length; t++) if (dates[t].slice(0, 7) !== dates[t - 1].slice(0, 7)) ends.push(t);
+    let h = null, v = 1; const rets = [], od = [];
+    for (let t = DAYS; t < rows.length; t++) {
+      if (!h || dates[t].slice(0, 7) !== dates[t - 1].slice(0, 7)) { const w = signal(t); h = w.concat(1 - sum(w)).map(x => x * v); }
+      h = h.map((x, j) => x * (1 + (j < n ? rows[t][j] : rf / DAYS)));
+      const nv = sum(h); rets.push(nv / v - 1); v = nv; od.push(dates[t]);
+    }
+    return { rets, dates: od, now: rows.length >= DAYS ? signal(rows.length) : null };
   }
 
   /* OLS con intercepto: y ~ X (X = lista de columnas). */
@@ -304,7 +368,9 @@
         if (best) list.push(best);
       }
       list.sort((a, b) => b.gain - a.gain);
-      const pick = list.find(x => set.every(s => corr(x.t, s) <= 0.9)); // sin casi-duplicados
+      const libre = x => set.every(s => corr(x.t, s) <= 0.9); // sin casi-duplicados
+      const faltaEtf = added.filter(t => (o.etf || []).includes(t)).length < (o.minEtf || 0);
+      const pick = (faltaEtf && list.find(x => o.etf.includes(x.t) && libre(x))) || list.find(libre);
       if (!pick) break;
       set.forEach((t, j) => { w[j] -= pick.a * free[j] / F; });
       set.push(pick.t); w.push(pick.a); added.push(pick.t);
@@ -344,6 +410,6 @@
   }
 
   const api = { DAYS, sum, mean, std, dot, quantile, alignReturns, covariance, correlation, portVol, riskContrib, metrics, expectedReturns,
-    project, bounds, solveMV, frontier, maxSharpe, targetVol, riskParity, hrp, inverse, blackLitterman, backtest, drawdownSeries, monteCarlo, regress, completar, mejorar, parsePortfolio };
+    project, bounds, solveMV, frontier, maxSharpe, targetVol, riskParity, hrp, inverse, blackLitterman, backtest, drawdownSeries, monteCarlo, regress, completar, mejorar, calendar, drawdowns, rolling, tactical, parsePortfolio };
   if (typeof module !== "undefined") module.exports = api; else g.PM = api;
 })(this);

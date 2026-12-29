@@ -36,18 +36,24 @@ jobs:
         run: python -m pytest -q tests
       - name: Tests del motor de cálculo
         run: node tests/test_core.js
-      - name: Actualizar precios
-        run: python pipeline/update.py ${{ inputs.completo && '--completo' || '' }}
-      - name: Métricas
-        run: python pipeline/metrics.py
-      - name: Exportar datos para la web
-        run: python pipeline/export_web.py
       - name: Liquidez en BYMA y CCL (opcional)
         continue-on-error: true
         run: python pipeline/argentina.py
       - name: Composición de ETFs (opcional)
         continue-on-error: true
         run: python pipeline/holdings.py
+      - name: Ampliar lista de ETFs (primera semana del mes)
+        continue-on-error: true
+        run: |
+          if [ ! -f data/etfs_ampliados.txt ] || [ "$(date +%d)" -le 7 ] || [ "${{ inputs.completo }}" = "true" ]; then
+            python pipeline/ampliar_etfs.py
+          fi
+      - name: Actualizar precios
+        run: python pipeline/update.py ${{ inputs.completo && '--completo' || '' }}
+      - name: Métricas
+        run: python pipeline/metrics.py
+      - name: Exportar datos para la web
+        run: python pipeline/export_web.py
       - name: Guardar la base en el repo
         run: |
           git config user.name "github-actions[bot]"
