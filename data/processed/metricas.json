@@ -3,7 +3,7 @@
   "benchmark": "SPY",
   "risk_free_rate": 0.04335,
   "risk_free_fecha": "2026-12-29",
-  "tasa_10y": 0.0506,
+  "tasa_10y": 0.05064,
   "tasa_10y_fecha": "2026-12-29",
   "universo_total": 3239,
   "activos": [
@@ -41057,8 +41057,8 @@
       "max_drawdown": -0.000698,
       "var_95": -5e-05,
       "cvar_95": -0.000131,
-      "calmar": 53.2703,
-      "treynor": 7.9078,
+      "calmar": 53.2704,
+      "treynor": 7.9074,
       "jensen_alpha": -0.006114,
       "tipo_activo": "desconocido"
     },
@@ -44798,7 +44798,7 @@
       "var_95": -0.000321,
       "cvar_95": -0.000798,
       "calmar": 12.1672,
-      "treynor": -43.5629,
+      "treynor": -43.5888,
       "jensen_alpha": -0.007884,
       "tipo_activo": "desconocido"
     },
@@ -47749,15 +47749,15 @@
       "retorno_anualizado": 0.039038,
       "volatilidad_anualizada": 0.003102,
       "sharpe": -1.39,
-      "sortino": -1.775,
+      "sortino": -1.7749,
       "beta": -0.0029,
       "r_squared": 0.0282,
       "max_drawdown": -0.001296,
       "var_95": -5e-05,
       "cvar_95": -0.000282,
-      "calmar": 30.1246,
+      "calmar": 30.1247,
       "treynor": 1.4825,
-      "jensen_alpha": -0.004082,
+      "jensen_alpha": -0.004081,
       "tipo_activo": "desconocido"
     },
     {
@@ -53315,7 +53315,7 @@
       "var_95": -0.000216,
       "cvar_95": -0.000373,
       "calmar": 29.0484,
-      "treynor": 5.7706,
+      "treynor": 5.7707,
       "jensen_alpha": -0.005558,
       "tipo_activo": "desconocido"
     },
