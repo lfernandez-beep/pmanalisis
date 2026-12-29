@@ -33,3 +33,16 @@ if (process.argv[2]) require("fs").writeFileSync(process.argv[2], JSON.stringify
   assert(desp.vol < antes.vol && desp.cagr > antes.cagr, "gana más y se mueve menos");
   console.log("completar OK");
 }
+
+{ // calendario, caídas, ventanas, aportes y tácticos
+  const d = ["2025-01-30", "2025-01-31", "2025-02-03", "2026-01-02"], r = [0.1, -0.2, 0.3, 0.1];
+  const c = PM.calendar(r, d); near(c.years["2025"], 1.1 * 0.8 * 1.3 - 1, 1e-12, "año"); near(c.months["2025"][0], -0.12, 1e-12, "mes");
+  const dd = PM.drawdowns(r, d); near(dd[0].depth, -0.2, 1e-12, "caída"); assert.strictEqual(dd[0].end, "2025-02-03");
+  near(PM.rolling([0.01, 0.01], 2)[0], Math.pow(1.01, 252) - 1, 1e-9, "móvil");
+  const mc = PM.monteCarlo(new Array(100).fill(0), 1, 10, 1, 0, { start: 100, monthly: -20 }); assert.strictEqual(mc.pRuin, 1);
+  near(PM.monteCarlo(new Array(100).fill(0), 1, 10, 1, 0, { start: 100, monthly: 10, goal: 200 }).pGoal, 1, 0, "meta");
+  const days = Array.from({ length: 600 }, (_, i) => new Date(Date.UTC(2024, 0, 1 + i)).toISOString().slice(0, 10));
+  const rows = days.map(() => [0.001, -0.001]);
+  for (const k of ["mom", "dual", "sma"]) assert.deepStrictEqual(PM.tactical(rows, days, k, 1, 0).now.map(x => x > 0), [true, false], k);
+  console.log("analítica OK");
+}

@@ -64,3 +64,8 @@ CEDEARS_A_MEDIR = ["YPFD", "PAMP", "LOMA", "GGAL", "BMA", "MELI", "AMZN", "MU", 
 
 # --- Salida para la web ---
 WEB_DATA_DIR = ROOT_DIR / "dashboard" / "data"
+
+# --- ETFs ampliados: todo ETF no apalancado con volumen diario razonable ---
+ETF_ADV_MINIMO_USD = 2_000_000
+ETFS_AMPLIADOS_TXT = DATA_DIR / "etfs_ampliados.txt"
+NOMBRES_CSV = PROCESSED_DIR / "nombres.csv"

@@ -1,12 +1,13 @@
 """Convierte los parquet en un archivo chico por ticker, para que la web baje solo lo que usa."""
 import json
 import logging
+import re
 import shutil
 
 import pandas as pd
 
 from config import (PRICES_PARQUET, VOLUME_PARQUET, UNIVERSE_CSV, METRICS_JSON,
-                    WEB_DATA_DIR, TICKERS_FIJOS_ETFS)
+                    WEB_DATA_DIR, TICKERS_FIJOS_ETFS, ETFS_AMPLIADOS_TXT, NOMBRES_CSV)
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +54,12 @@ def main():
     tipos.update({t: "etf" for t in TICKERS_FIJOS_ETFS})
     campos = {"ret": "retorno_anualizado", "vol": "volatilidad_anualizada", "sharpe": "sharpe", "beta": "beta"}
     extra = {a["ticker"]: {k: a.get(v) for k, v in campos.items()} for a in m.get("activos", [])}
+    if ETFS_AMPLIADOS_TXT.exists():
+        tipos.update({t: "etf" for t in ETFS_AMPLIADOS_TXT.read_text().split() if tipos.get(t) != "bond_etf"})
+    if NOMBRES_CSV.exists():
+        for t, nombre in pd.read_csv(NOMBRES_CSV).itertuples(index=False):
+            corto = re.split(r" - | Common | Ordinary | American Depositary|, each ", str(nombre))[0].strip()[:60]
+            extra.setdefault(t, {})["nombre"] = corto
     n = exportar(precios, volumen, meta, tipos, WEB_DATA_DIR, extra)
     exportar_semanal(precios, WEB_DATA_DIR)
     logger.info(f"Exportados {n} tickers a {WEB_DATA_DIR}")

@@ -46,3 +46,19 @@ def test_semanal(tmp_path):
     d = pd.bdate_range("2025-01-06", periods=10)
     exportar_semanal(pd.DataFrame({"A": [100.0] * 5 + [110.0] * 5}, index=d), tmp_path)
     assert json.loads((tmp_path / "semanal.json").read_text()) == {"fechas": ["2025-01-17"], "r": {"A": [1000]}}
+
+
+def test_filtro_de_etfs_liquidos():
+    from ampliar_etfs import liquidos
+    d = pd.bdate_range("2025-01-01", periods=25)
+    datos = pd.concat({"A": pd.DataFrame({"Close": 100.0, "Volume": 100_000}, index=d),
+                       "B": pd.DataFrame({"Close": 10.0, "Volume": 10}, index=d)}, axis=1)
+    assert liquidos(datos, ["A", "B", "C"], 2_000_000) == ["A"]
+
+
+def test_excluye_apalancados_e_inversos():
+    from ampliar_etfs import NO_APTOS
+    for n in ["Tradr 1.5X Short NVDA Daily ETF", "ProShares UltraPro QQQ", "ProShares Short S&P500", "YieldMax MSTR Option Income Strategy ETF"]:
+        assert NO_APTOS.search(n), n
+    for n in ["JPMorgan Ultra-Short Income ETF", "Vanguard Short-Term Treasury ETF", "Global X Robotics & Artificial Intelligence ETF"]:
+        assert not NO_APTOS.search(n), n
